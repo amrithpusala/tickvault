@@ -1,0 +1,45 @@
+# Shared compile settings for TickVault's own targets (never applied to vcpkg deps).
+
+add_library(tv_options INTERFACE)
+add_library(tv::options ALIAS tv_options)
+
+target_compile_options(tv_options INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion
+                                            -Wsign-conversion -Wnon-virtual-dtor)
+if(TV_WERROR)
+  target_compile_options(tv_options INTERFACE -Werror)
+endif()
+
+if(TV_SANITIZE STREQUAL "address")
+  target_compile_options(tv_options INTERFACE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(tv_options INTERFACE -fsanitize=address)
+elseif(TV_SANITIZE STREQUAL "undefined")
+  target_compile_options(tv_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all
+                                              -fno-omit-frame-pointer)
+  target_link_options(tv_options INTERFACE -fsanitize=undefined)
+elseif(NOT TV_SANITIZE STREQUAL "")
+  message(FATAL_ERROR "TV_SANITIZE must be empty, address or undefined")
+endif()
+
+if(TV_CLANG_TIDY)
+  find_program(TV_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+  set(TV_CLANG_TIDY_COMMAND ${TV_CLANG_TIDY_EXE} --quiet)
+endif()
+
+# tv_target(<name>): apply TickVault settings (warnings, sanitizers, clang-tidy) to a target.
+function(tv_target name)
+  target_link_libraries(${name} PRIVATE tv::options)
+  if(TV_CLANG_TIDY)
+    set_target_properties(${name} PROPERTIES CXX_CLANG_TIDY "${TV_CLANG_TIDY_COMMAND}")
+  endif()
+endfunction()
+
+# tv_test(<name> SOURCES ... LIBS ...): a GoogleTest + RapidCheck test executable.
+function(tv_test name)
+  cmake_parse_arguments(T "" "" "SOURCES;LIBS" ${ARGN})
+  add_executable(${name} ${T_SOURCES})
+  tv_target(${name})
+  target_link_libraries(${name} PRIVATE ${T_LIBS} GTest::gtest_main
+                                        rapidcheck_gtest)
+  target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+  gtest_discover_tests(${name} DISCOVERY_TIMEOUT 60)
+endfunction()
