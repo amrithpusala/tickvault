@@ -1,0 +1,4 @@
+/target
+/data
+*.seg
+.DS_Store
