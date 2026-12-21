@@ -4,6 +4,8 @@
 // which newer libc++ no longer does, and uses std::aligned_storage, deprecated in C++23.
 #pragma once
 
+#include <gtest/gtest.h>  // must precede rapidcheck/gtest.h
+
 #include <exception>  // IWYU pragma: keep
 
 #if defined(__clang__)

@@ -41,5 +41,9 @@ function(tv_test name)
   target_link_libraries(${name} PRIVATE ${T_LIBS} GTest::gtest_main
                                         rapidcheck_gtest)
   target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+  if(TV_CLANG_TIDY)
+    # gtest ASSERT_* guards optionals the analyzer can't see; property tests discard results.
+    set_target_properties(${name} PROPERTIES CXX_CLANG_TIDY "${TV_CLANG_TIDY_COMMAND};--checks=-bugprone-unchecked-optional-access,-bugprone-unused-return-value")
+  endif()
   gtest_discover_tests(${name} DISCOVERY_TIMEOUT 60)
 endfunction()

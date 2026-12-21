@@ -23,7 +23,8 @@ Checks: >
   -readability-function-cognitive-complexity,
   -readability-uppercase-literal-suffix,
   -readability-braces-around-statements,
-  -readability-use-concise-preprocessor-directives
+  -readability-use-concise-preprocessor-directives,
+  -readability-trailing-comma
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(libs|apps|tests)/.*'
 FormatStyle: file

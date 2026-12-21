@@ -40,4 +40,5 @@ if(TV_BUILD_TESTS)
   include(GoogleTest)
 endif()
 
+add_subdirectory(libs)
 add_subdirectory(tests)
