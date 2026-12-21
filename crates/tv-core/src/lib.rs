@@ -1,14 +1,8 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Shared types for TickVault: fixed-point prices and sizes, and the normalized
+//! [`BookEvent`] with its binary encoding.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod event;
+pub mod fixed;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use event::{BookEvent, EventFlags, Exchange, Seq, Side, Symbol, SymbolError};
+pub use fixed::{FixedError, Price, SCALE, SCALE_DECIMALS, Size, parse_fixed};

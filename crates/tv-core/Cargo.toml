@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+proptest = "1.11.0"
