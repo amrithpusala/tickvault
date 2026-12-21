@@ -23,11 +23,12 @@ struct Level {
 
 // One book snapshot or incremental update for one symbol.
 struct BookMessage {
-  Symbol symbol;
+  // Explicit {} keeps GCC's -Wmissing-field-initializers quiet for designated initializers.
+  Symbol symbol{};  // NOLINT(readability-redundant-member-init)
   bool snapshot = false;
   std::int64_t exchange_ts_ns = 0;
   Seq seq = SeqNone{};
-  std::vector<Level> levels;
+  std::vector<Level> levels{};  // NOLINT(readability-redundant-member-init)
 };
 
 // Kraken `instrument` channel: display precision needed for the book checksum.

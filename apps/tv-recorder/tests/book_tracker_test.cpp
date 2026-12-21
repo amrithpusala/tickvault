@@ -69,7 +69,9 @@ TEST(BookTrackerFixtures, KrakenChecksumsAllVerify) {
         ++books;
         const auto r = tracker.apply(*m, 0, events);
         ASSERT_TRUE(r.has_value()) << to_string(r.error()) << "\n" << line;
-        verified += r->checksum_verified ? 1 : 0;
+        if (r->checksum_verified) {
+          ++verified;
+        }
       }
     }
   }
