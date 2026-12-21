@@ -1,6 +1,6 @@
 # TickVault
 
-C++20 engine that records live L2 order book feeds from crypto exchanges, stores them in a
+C++23 engine that records live L2 order book feeds from crypto exchanges, stores them in a
 custom compressed columnar format, and reconstructs exact book state at any historical timestamp.
 
 ## Goals (measurable, every number must be reproducible via `make bench` / `make eval`)
@@ -13,12 +13,14 @@ custom compressed columnar format, and reconstructs exact book state at any hist
 - Python bindings (pybind11, zero-copy Arrow) and an MCP server for AI agents
 
 ## Toolchain
-- Language: C++20, built with CMake + Ninja (CMakePresets.json), dependencies via vcpkg manifest mode
+- Language: C++23 (CMAKE_CXX_STANDARD 23, no extensions; GCC 13+ or Clang 17+), built with CMake + Ninja (CMakePresets.json), dependencies via vcpkg manifest mode
 - Libraries: Boost.Beast + Boost.Asio (websockets, TLS via OpenSSL), simdjson (parsing), zstd,
-  prometheus-cpp (metrics), GoogleTest + RapidCheck (tests), Google Benchmark (benchmarks)
+  prometheus-cpp (metrics), spdlog (logging), toml++ (config), GoogleTest + RapidCheck (tests),
+  Google Benchmark (benchmarks)
 
 ## Deployment
-- Target: Oracle Cloud (OCI) Always Free, Ampere A1 (aarch64). Must build for aarch64 Linux
+- Target: Oracle Cloud (OCI) Always Free, Ampere A1 (aarch64, Ubuntu 24.04). Must also build for
+  x86_64 Linux (the E2.1.Micro fallback is AMD)
 - Recorder memory footprint must stay under 1 GB (fits the E2.1.Micro fallback)
 - Monitoring: self-hosted Prometheus + Grafana in Docker on the same VM
 
