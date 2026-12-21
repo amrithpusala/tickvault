@@ -23,7 +23,7 @@ set(TV_SANITIZE "" CACHE STRING "Sanitizer build: empty, address or undefined")
 
 include(cmake/TvOptions.cmake)
 
-find_package(Boost CONFIG REQUIRED COMPONENTS system)
+find_package(Boost CONFIG REQUIRED COMPONENTS asio beast)
 find_package(OpenSSL REQUIRED)
 find_package(simdjson CONFIG REQUIRED)
 find_package(zstd CONFIG REQUIRED)

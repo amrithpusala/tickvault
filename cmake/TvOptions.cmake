@@ -25,11 +25,19 @@ if(TV_CLANG_TIDY)
   set(TV_CLANG_TIDY_COMMAND ${TV_CLANG_TIDY_EXE} --quiet)
 endif()
 
-# tv_target(<name>): apply TickVault settings (warnings, sanitizers, clang-tidy) to a target.
+# tv_target(<name> [COROUTINES]): apply TickVault settings (warnings, sanitizers, clang-tidy).
+# COROUTINES: the target's sources use Asio coroutines, where the static analyzer reports false
+# positives inside asio/impl/awaitable.hpp. Those two path-sensitive checks are disabled there.
 function(tv_target name)
+  cmake_parse_arguments(T "COROUTINES" "" "" ${ARGN})
   target_link_libraries(${name} PRIVATE tv::options)
   if(TV_CLANG_TIDY)
-    set_target_properties(${name} PROPERTIES CXX_CLANG_TIDY "${TV_CLANG_TIDY_COMMAND}")
+    set(cmd ${TV_CLANG_TIDY_COMMAND})
+    if(T_COROUTINES)
+      list(APPEND cmd
+           "--checks=-clang-analyzer-core.CallAndMessage,-clang-analyzer-core.NullDereference")
+    endif()
+    set_target_properties(${name} PROPERTIES CXX_CLANG_TIDY "${cmd}")
   endif()
 endfunction()
 
