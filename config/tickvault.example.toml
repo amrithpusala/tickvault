@@ -1,0 +1,39 @@
+# TickVault recorder config. Every key is optional; these are the defaults.
+
+data_dir = "data"
+metrics_listen = "0.0.0.0:9100"
+# ca_file = "/etc/ssl/certs/ca-certificates.crt"   # default: search system bundles
+log_level = "info"
+
+[storage]
+flush_interval_ms = 1000   # write buffered records and raw blocks
+sync_interval_ms = 5000    # fsync
+max_queue_mb = 128         # storage queue bound (keeps memory under the 1 GB budget)
+zstd_level = 3
+
+# A [[feeds]] list replaces the default six feeds.
+[[feeds]]
+exchange = "kraken"
+symbol = "BTC/USD"
+depth = 100          # Kraken only: 10, 25, 100, 500 or 1000
+
+[[feeds]]
+exchange = "kraken"
+symbol = "ETH/USD"
+depth = 100
+
+[[feeds]]
+exchange = "okx"
+symbol = "BTC-USDT"  # OKX global has no USD spot pairs
+
+[[feeds]]
+exchange = "okx"
+symbol = "ETH-USDT"
+
+[[feeds]]
+exchange = "coinbase"
+symbol = "BTC-USD"
+
+[[feeds]]
+exchange = "coinbase"
+symbol = "ETH-USD"

@@ -23,6 +23,10 @@ add_executable(tv-recorder src/main.cpp)
 target_link_libraries(tv-recorder PRIVATE tv::recorder_net prometheus-cpp::pull spdlog::spdlog)
 tv_target(tv-recorder COROUTINES)
 
+add_executable(tv-inspect src/inspect_main.cpp)
+target_link_libraries(tv-inspect PRIVATE tv::recorder_lib)
+tv_target(tv-inspect)
+
 if(TV_BUILD_TESTS)
   tv_test(tv_recorder_test SOURCES tests/segment_test.cpp tests/raw_block_test.cpp
           tests/rotating_writer_test.cpp tests/storage_service_test.cpp tests/time_test.cpp tests/parsers_test.cpp
