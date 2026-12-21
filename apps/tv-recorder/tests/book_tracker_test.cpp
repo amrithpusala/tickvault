@@ -49,7 +49,8 @@ TEST(BookTrackerFixtures, KrakenChecksumsAllVerify) {
   BookTracker tracker(
       TrackerConfig{.exchange = Exchange::kKraken, .symbol = sym("BTC/USD"), .depth = 10});
   for (const auto& line : fixture_lines("kraken_instrument.jsonl")) {
-    for (const auto& item : parser->parse(line).value().items) {
+    const ParsedFrame frame = parser->parse(line).value();
+    for (const auto& item : frame.items) {
       if (const auto* info = std::get_if<InstrumentInfo>(&item);
           info != nullptr && info->symbol == tracker.config().symbol) {
         tracker.set_precision(info->price_decimals, info->qty_decimals);
@@ -89,7 +90,8 @@ TEST(BookTrackerFixtures, KrakenEventsReproduceBook) {
   tracker.set_precision(1, 8);
   std::vector<BookEvent> events;
   for (const auto& line : fixture_lines("kraken_book_btcusd.jsonl")) {
-    for (const auto& item : parser->parse(line).value().items) {
+    const ParsedFrame frame = parser->parse(line).value();
+    for (const auto& item : frame.items) {
       if (const auto* m = std::get_if<BookMessage>(&item)) {
         ASSERT_TRUE(tracker.apply(*m, 0, events));
       }
@@ -111,7 +113,8 @@ TEST(BookTrackerFixtures, OkxSequenceHasNoGaps) {
   std::vector<BookEvent> events;
   std::size_t books = 0;
   for (const auto& line : fixture_lines("okx_books_btcusdt.jsonl")) {
-    for (const auto& item : parser->parse(line).value().items) {
+    const ParsedFrame frame = parser->parse(line).value();
+    for (const auto& item : frame.items) {
       if (const auto* m = std::get_if<BookMessage>(&item)) {
         ++books;
         ASSERT_TRUE(tracker.apply(*m, 0, events)) << line.substr(0, 200);
