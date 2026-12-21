@@ -1,4 +1,8 @@
-/target
-/data
+/build/
+/build-*/
+/vcpkg_installed/
+/data/
 *.seg
 .DS_Store
+compile_commands.json
+.cache/
