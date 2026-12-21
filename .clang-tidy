@@ -24,7 +24,8 @@ Checks: >
   -readability-uppercase-literal-suffix,
   -readability-braces-around-statements,
   -readability-use-concise-preprocessor-directives,
-  -readability-trailing-comma
+  -readability-trailing-comma,
+  -modernize-use-designated-initializers
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(libs|apps|tests)/.*'
 FormatStyle: file
