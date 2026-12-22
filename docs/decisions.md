@@ -44,7 +44,7 @@ A small script or Makefile target (`make soak DURATION=1800`) starts the recorde
 and the final `tv-inspect`. It prints checksum checks and failures, gaps, resyncs and reconnects
 per feed, plus peak RSS against the 1 GB budget.
 
-### 2. Disk budget and retention (proposal, to be decided)
+### 2. Disk budget and retention (decided 2026-12-21: see "Retention" below)
 Measured on the 30-minute run (all 6 feeds): raw was 37 MB and events 181 MB, about 10.5 GB/day
 in total (raw ~1.8 GB/day, events ~8.7 GB/day). The OCI VM has 200 GB.
 
@@ -65,3 +65,45 @@ are the source of truth, and they're already zstd-compressed. Proposal:
   for adding feeds.
 Open: which off-box target (OCI Always Free Object Storage is only 20 GB, so long-term raw needs
 a paid bucket or another store), and the exact N for each tier.
+
+## 2026-12-21: OCI deployment layout
+- Free Tier account, not pay-as-you-go: A1.Flex capped at 2 OCPU / 12 GB, and boot (50 GB) +
+  data block volume (140 GB) = 190 GB. The caps are enforced in Terraform variable validation.
+- Data lives on a separate block volume (`prevent_destroy`), so replacing the VM keeps recordings.
+- Only SSH is open, from one CIDR. Grafana, Prometheus and the recorder's metrics bind to 127.0.0.1;
+  Grafana is reached through an SSH tunnel. No TLS or auth proxy to maintain.
+- No compiling on the VM. CI builds the release binaries natively on ubuntu-24.04-arm (same
+  toolchain and vcpkg cache as the test jobs), runs the release tests, and pushes a small runtime
+  image to GHCR tagged `sha-<commit>` and `main`. deploy.sh pulls the tag for the local HEAD.
+  This replaces a 30-60 min first build on 2 OCPUs. The image is aarch64 only for now; the
+  E2.1.Micro fallback would need an amd64 build added to the same job.
+- The recorder and retention run as containers under systemd (`docker run`, not compose), so
+  systemd owns restarts, ordering after the data mount, and SIGTERM on stop.
+- "Last data written" comes from the newest segment mtime on disk (node_exporter textfile collector),
+  not from recorder counters, so it measures what actually reached the disk.
+
+## 2026-12-21: Retention
+Decided, replacing the proposal in follow-up 2:
+- Raw frames: keep 30 days (day directories dated on or after today minus 30, UTC).
+- Events: zstd-compress every sealed hourly segment to `<HH>.seg.zst`, and keep 7 days. Older events
+  are regenerated from raw when needed.
+- One daily job, `tv-retention` (systemd timer at 00:30 UTC, `Persistent=true` so a run missed while
+  the VM was stopped happens on the next boot). Nothing is deleted unless tv-inspect verified it in
+  that run: an events `.seg` is removed only after tv-inspect passes and its `.zst` decompresses
+  byte-identical; an expired file is inspected (a `.zst` is decompressed first) before deletion. A
+  file that fails is kept and counted in `tickvault_retention_failed_files`, which Grafana shows.
+  A human decides what to do with it.
+
+Measured on a 5-minute live run (2026-12-22, all six feeds): events compress 3.9x at zstd 3,
+4.2x at 9 and 4.6x at 19. Level 19 was 18x slower than 9 for 10% more, so the job uses 9.
+
+Disk estimate for the 140 GB data volume (ext4 with a 1% root reserve), using the 30-minute
+Phase 1 rates (raw 1.8 GB/day, events 8.7 GB/day uncompressed, 2.1 GB/day at 4.2x). The daily
+peak is just before the 00:30 run:
+- raw, 31 date directories: ~57 GB
+- events, yesterday plus 30 min still uncompressed: ~9 GB
+- events, 7 compressed days: ~15 GB
+- total ~81 GB, leaving ~55 GB free. The disk doesn't fill at steady state.
+If retention stops running, the volume fills in about 5 days at 10.5 GB/day. Grafana's "Data
+volume free" turns orange under 40 GB and red under 25 GB (about 2 days left), and "Retention:
+last success" turns orange after 26 h. Off-box archiving of raw beyond 30 days is still open.
