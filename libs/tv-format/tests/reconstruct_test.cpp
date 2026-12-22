@@ -47,7 +47,6 @@ RC_GTEST_PROP(Reconstruct, MatchesNaiveReplay, ()) {
     auto w = tv::fmt::Writer::create(
         path, ex, tv::fmt::testing::test_symbol(),
         tv::fmt::WriterOptions{.rows_per_group = *rc::gen::inRange<std::uint32_t>(1, 40),
-                               .snapshot_depth = *rc::gen::inRange<std::uint32_t>(1, 10),
                                .keyframe_rows = *rc::gen::inRange<std::uint32_t>(1, 150)});
     RC_ASSERT(w.has_value());
     for (const BookEvent& ev : events) {
@@ -68,8 +67,7 @@ RC_GTEST_PROP(Reconstruct, MatchesNaiveReplay, ()) {
   }
   FlatBook got;
   for (const std::int64_t t : probes) {
-    // Full depth, and a depth that sometimes fits in the top-of-book snapshot and sometimes
-    // forces the keyframe path.
+    // Full depth and a random depth.
     for (const std::size_t depth : {std::size_t{0}, *rc::gen::inRange<std::size_t>(1, 15)}) {
       const auto info = rec.book_at(t, got, depth);
       RC_ASSERT(info.has_value());

@@ -1,6 +1,6 @@
 // TickVault columnar files (.tvc): one (exchange, symbol) per file, events in recorded order.
 //
-// Layout v1, little endian:
+// Layout v2, little endian:
 //   header : magic "TVCOL\0\0\1"
 //   chunks : zstd frames, located by the footer; each covers one column of one row group
 //   footer : u8 version | u8 exchange | u8 symbol_len | symbol | varint events | varint groups
@@ -19,15 +19,20 @@
 //   seq         payload for events whose seq differs from the previous event's, by tag:
 //               checksum u32 | counter svarint(n - last n) | linked svarint(prev - last cur),
 //               svarint(cur - prev). "Previous" restarts at SeqNone in every group.
-//   snapshot    the book before the group's first event: u8 complete (bit 0 bids, bit 1 asks)
-//               | varint bids | varint asks | varint price_len | int column of prices
+//   snapshot    u8 kind | varint bids | varint asks | varint price_len | int column of prices
 //               | int column of sizes, each side worst level to best (the FlatBook order).
-//               An incomplete side holds only its best snapshot_depth levels.
+//               kind 0 (full): the book before the group's first event.
+//               kind 1 (diff): every level the previous group's events changed, with its size
+//               at this group's start (0: removed). Previous group's book + diff = this book.
 //
-// Keyframes: a group whose snapshot is complete on both sides is a keyframe. Every other group
-// names its most recent keyframe (keyframe_back groups earlier). A full-depth book is the
-// keyframe's snapshot plus every event since; a depth-limited one usually needs only the
-// group's own top-of-book snapshot (reconstruct.hpp).
+// Keyframes: a group with a full snapshot is a keyframe, and every group names its most recent
+// keyframe (keyframe_back groups earlier). The book before group g is that keyframe's book plus
+// the diffs of every group after it up to g (Reader::book_before). The writer stores a full
+// snapshot when it is no larger than the diff (shallow Kraken and OKX books), after a snapshot
+// message, and every keyframe_rows rows.
+//
+// v1 (Phase 3) stored top-of-book partial snapshots instead of diffs; v1 files are rejected
+// and are regenerated from the events segments.
 // Each int chunk picks its encoding when written (smallest after zstd), so the format records
 // what it chose and readers need no configuration.
 //
@@ -53,7 +58,7 @@
 
 namespace tv::fmt {
 
-inline constexpr std::uint8_t kFormatVersion = 1;
+inline constexpr std::uint8_t kFormatVersion = 2;
 inline constexpr std::string_view kFileExtension = ".tvc";
 
 enum class Chunk : std::uint8_t {
@@ -93,15 +98,13 @@ struct GroupInfo {
   std::int64_t max_ts = 0;
   std::int64_t start_key = 0;  // running max of recv_ts at the first event
   std::int64_t end_key = 0;    // running max of recv_ts at the last event
-  std::size_t keyframe = 0;    // latest group at or before this one with a complete snapshot
+  std::size_t keyframe = 0;    // latest group at or before this one with a full snapshot
   std::array<ChunkRef, kChunkCount> chunks{};
 };
 
-// Which sides of a decoded snapshot hold every level (rather than only the best few).
-struct SnapshotInfo {
-  bool bids_complete = true;
-  bool asks_complete = true;
-  [[nodiscard]] bool complete() const noexcept { return bids_complete && asks_complete; }
+enum class SnapshotKind : std::uint8_t {
+  kFull = 0,  // the whole book before the group
+  kDiff = 1,  // the change from the previous group's book
 };
 
 struct FormatError {
@@ -128,11 +131,9 @@ struct WriterOptions {
   // this, or at twice this without one. Smaller groups make book_at faster (less to decode
   // and replay) and the file larger (more snapshots, smaller zstd frames).
   std::uint32_t rows_per_group = 4'096;
-  // Levels per side kept in a non-keyframe snapshot. A side with no more levels than this is
-  // stored complete, so a book this shallow makes every group a keyframe.
-  std::uint32_t snapshot_depth = 512;
-  // Rows between keyframes when the book is deeper than snapshot_depth: bounds full-depth
-  // book_at at one keyframe plus this many events.
+  // Rows between full snapshots at most. Bounds book_at at one full book plus the diffs of the
+  // groups since; more rows mean fewer full books (smaller files for deep books) and more
+  // diffs to merge per query.
   std::uint32_t keyframe_rows = 65'536;
   int zstd_level = 3;
   // Try each candidate encoding per int chunk and keep the smallest. Off: first candidate.
@@ -146,6 +147,8 @@ struct WriterStats {
   std::uint64_t events = 0;
   std::uint64_t groups = 0;
   std::uint64_t file_bytes = 0;  // set by finish()
+  std::uint64_t full_snapshots = 0;
+  std::uint64_t diff_snapshots = 0;
   std::array<std::uint64_t, kChunkCount> stored_bytes{};
   std::array<std::uint64_t, kChunkCount> raw_bytes{};
   // How often each encoding won, per chunk (int chunks only).
@@ -230,8 +233,11 @@ class Reader {
   // Decode the columns in `mask` (cols::*) of one group.
   std::expected<void, FormatError> read_columns(std::size_t group, unsigned mask,
                                                 GroupColumns& out);
-  // The book before the group's first event (only its best levels on an incomplete side).
-  std::expected<SnapshotInfo, FormatError> read_snapshot(std::size_t group, FlatBook& out);
+  // The group's snapshot chunk as stored: a full book into `full` or a diff into `diff`.
+  std::expected<SnapshotKind, FormatError> read_snapshot(std::size_t group, FlatBook& full,
+                                                         BookDiff& diff);
+  // The full book before the group's first event: its keyframe plus the diffs since.
+  std::expected<void, FormatError> book_before(std::size_t group, FlatBook& out);
   // Append the group's events to `out`.
   std::expected<void, FormatError> read_events(std::size_t group, std::vector<BookEvent>& out);
   // The raw (decompressed, still encoded) bytes of one chunk, for tools and tests.

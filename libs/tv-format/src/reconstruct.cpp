@@ -1,6 +1,5 @@
 #include "tv/format/reconstruct.hpp"
 
-#include "tv/core/event.hpp"
 #include "tv/format/file.hpp"
 #include "tv/format/flat_book.hpp"
 
@@ -56,65 +55,21 @@ std::expected<BookAtInfo, FormatError> Reconstructor::book_at(std::int64_t t, Fl
   if (auto r = load_prefix(g, t); !r) {
     return std::unexpected(r.error());
   }
-  info.groups_decoded = 1;
   info.events_applied = groups[g].first_row + updates_.size();
-  const auto finish = [&] {
-    if (depth > 0) {
-      out.truncate(depth);
-    }
-    return info;
-  };
-
-  // A snapshot message in the prefix defines the whole book from there on.
   if (clears_) {
+    // A snapshot message in the prefix defines the whole book from there on.
     out.clear();
-    out.apply_events(updates_);
-    return finish();
-  }
-  const auto snap = reader_->read_snapshot(g, out);
-  if (!snap) {
-    return std::unexpected(snap.error());
-  }
-  if (snap->complete()) {
-    out.apply_events(updates_);
-    return finish();
-  }
-  if (depth > 0) {
-    const std::int64_t bid_floor = snap->bids_complete ? 0 : out.bids_worst_first().front().price;
-    const std::int64_t ask_ceiling = snap->asks_complete ? 0 : out.asks_worst_first().front().price;
-    out.apply_events(updates_);
-    if (!snap->bids_complete) {
-      out.drop_worse_than(Side::kBid, bid_floor);
-    }
-    if (!snap->asks_complete) {
-      out.drop_worse_than(Side::kAsk, ask_ceiling);
-    }
-    if ((snap->bids_complete || out.bid_count() >= depth) &&
-        (snap->asks_complete || out.ask_count() >= depth)) {
-      return finish();
-    }
-  }
-
-  // Keyframe path: the full book at the keyframe, then every event up to t.
-  info.keyframe_path = true;
-  const std::size_t k = groups[g].keyframe;
-  const auto key = reader_->read_snapshot(k, out);
-  if (!key) {
-    return std::unexpected(key.error());
-  }
-  if (!key->complete()) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kCorrupt, .what = "keyframe"});
-  }
-  for (std::size_t h = k; h <= g; ++h) {
-    // Every event before group g is included: its running max is <= start_key(g) <= t.
-    const std::int64_t limit = h == g ? t : std::numeric_limits<std::int64_t>::max();
-    if (auto r = load_prefix(h, limit); !r) {
+  } else {
+    if (auto r = reader_->book_before(g, out); !r) {
       return std::unexpected(r.error());
     }
-    out.apply_events(updates_);
+    info.diffs_applied = g - groups[g].keyframe;
   }
-  info.groups_decoded = g - k + 2;
-  return finish();
+  out.apply_events(updates_);
+  if (depth > 0) {
+    out.truncate(depth);
+  }
+  return info;
 }
 
 }  // namespace tv::fmt

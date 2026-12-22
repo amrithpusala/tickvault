@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -112,17 +113,10 @@ std::expected<void, ColumnError> decode_seq(std::span<const std::uint8_t> meta_c
   return {};
 }
 
-bool encode_snapshot(const FlatBook& book, std::size_t depth, std::vector<std::uint8_t>& out) {
-  auto bids = book.bids_worst_first();
-  auto asks = book.asks_worst_first();
-  const bool bids_complete = depth == 0 || bids.size() <= depth;
-  const bool asks_complete = depth == 0 || asks.size() <= depth;
-  if (!bids_complete) {
-    bids = bids.last(depth);
-  }
-  if (!asks_complete) {
-    asks = asks.last(depth);
-  }
+namespace {
+
+void encode_levels(std::uint8_t kind, std::span<const FlatLevel> bids,
+                   std::span<const FlatLevel> asks, std::vector<std::uint8_t>& out) {
   std::vector<std::int64_t> prices;
   std::vector<std::int64_t> sizes;
   prices.reserve(bids.size() + asks.size());
@@ -135,27 +129,48 @@ bool encode_snapshot(const FlatBook& book, std::size_t depth, std::vector<std::u
   }
   std::vector<std::uint8_t> price_bytes;
   encode_ints(prices, IntEncoding::kDelta, false, {}, price_bytes);
-  out.push_back(static_cast<std::uint8_t>((bids_complete ? 1U : 0U) | (asks_complete ? 2U : 0U)));
+  out.push_back(kind);
   put_varint(out, bids.size());
   put_varint(out, asks.size());
   put_varint(out, price_bytes.size());
   out.insert(out.end(), price_bytes.begin(), price_bytes.end());
   encode_ints(sizes, IntEncoding::kPlain, false, {}, out);
-  return bids_complete && asks_complete;
 }
 
-std::expected<SnapshotInfo, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
-                                                         FlatBook& out) {
+// Sorted worst to best with unique prices; sizes positive (full) or non-negative (diff).
+template <typename Before>
+bool levels_valid(const std::vector<FlatLevel>& v, bool allow_zero) {
+  const Before before;
+  for (std::size_t i = 0; i < v.size(); ++i) {
+    if (v[i].size < 0 || (v[i].size == 0 && !allow_zero) ||
+        (i > 0 && !before(v[i - 1].price, v[i].price))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+void encode_full_snapshot(const FlatBook& book, std::vector<std::uint8_t>& out) {
+  encode_levels(static_cast<std::uint8_t>(SnapshotKind::kFull), book.bids_worst_first(),
+                book.asks_worst_first(), out);
+}
+
+void encode_diff_snapshot(const BookDiff& diff, std::vector<std::uint8_t>& out) {
+  encode_levels(static_cast<std::uint8_t>(SnapshotKind::kDiff), diff.bids, diff.asks, out);
+}
+
+std::expected<SnapshotKind, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
+                                                         FlatBook& full, BookDiff& diff) {
   ByteReader r(bytes);
-  const auto complete = r.fixed<std::uint8_t>();
-  if (!complete) {
+  const auto kind = r.fixed<std::uint8_t>();
+  if (!kind) {
     return std::unexpected(ColumnError::kTruncated);
   }
-  if (*complete > 3U) {
+  if (*kind > static_cast<std::uint8_t>(SnapshotKind::kDiff)) {
     return std::unexpected(ColumnError::kEncoding);
   }
-  const SnapshotInfo info{.bids_complete = (*complete & 1U) != 0,
-                          .asks_complete = (*complete & 2U) != 0};
   const auto nb = r.varint();
   const auto na = nb ? r.varint() : nb;
   const auto plen = na ? r.varint() : na;
@@ -177,8 +192,9 @@ std::expected<SnapshotInfo, ColumnError> decode_snapshot(std::span<const std::ui
   if (auto d = decode_ints(*size_bytes, n, {}, sizes); !d) {
     return std::unexpected(d.error());
   }
-  auto& bids = out.mutable_bids();
-  auto& asks = out.mutable_asks();
+  const bool is_full = *kind == static_cast<std::uint8_t>(SnapshotKind::kFull);
+  auto& bids = is_full ? full.mutable_bids() : diff.bids;
+  auto& asks = is_full ? full.mutable_asks() : diff.asks;
   bids.resize(*nb);
   asks.resize(*na);
   for (std::size_t i = 0; i < *nb; ++i) {
@@ -187,13 +203,12 @@ std::expected<SnapshotInfo, ColumnError> decode_snapshot(std::span<const std::ui
   for (std::size_t i = 0; i < *na; ++i) {
     asks[i] = FlatLevel{.price = prices[*nb + i], .size = sizes[*nb + i]};
   }
-  // An incomplete side must be non-empty: its worst stored level is the exactness boundary.
-  if (!out.valid() || (!info.bids_complete && bids.empty()) ||
-      (!info.asks_complete && asks.empty())) {
-    out.clear();
+  if (!levels_valid<std::less<>>(bids, !is_full) || !levels_valid<std::greater<>>(asks, !is_full)) {
+    bids.clear();
+    asks.clear();
     return std::unexpected(ColumnError::kEncoding);
   }
-  return info;
+  return static_cast<SnapshotKind>(*kind);
 }
 
 void encode_footer(const Footer& f, std::vector<std::uint8_t>& out) {
