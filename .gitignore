@@ -6,3 +6,10 @@
 .DS_Store
 compile_commands.json
 .cache/
+/runs/
+# Terraform: local state and real tfvars stay out of git; the lock file is committed.
+infra/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+infra/terraform/terraform.tfvars
+infra/vm/monitoring/.env

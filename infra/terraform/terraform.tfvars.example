@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+region           = "us-ashburn-1"            # your HOME region
+tenancy_ocid     = "ocid1.tenancy.oc1..xxxx"
+ssh_ingress_cidr = "203.0.113.7/32"          # curl -s https://checkip.amazonaws.com
+# compartment_ocid        = "ocid1.compartment.oc1..xxxx"  # default: root compartment
+# availability_domain_index = 1                            # if AD 0 is out of A1 capacity

@@ -1,0 +1,50 @@
+#cloud-config
+# First-boot setup only. deploy.sh installs the app from the CI-built GHCR image (no compiler here).
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - rsync
+  - docker.io
+  - docker-compose-v2
+
+users:
+  - default
+  - name: tickvault
+    system: true
+    shell: /usr/sbin/nologin
+    homedir: /var/lib/tickvault
+    no_create_home: true
+
+write_files:
+  # Cap container logs on the 50 GB boot disk.
+  - path: /etc/docker/daemon.json
+    content: |
+      {"log-driver": "json-file", "log-opts": {"max-size": "50m", "max-file": "3"}}
+  - path: /usr/local/sbin/tv-setup-data-volume
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Format (first time only) and mount the paravirtualized data volume.
+      set -euo pipefail
+      dev=/dev/oracleoci/oraclevdb
+      # Terraform attaches the volume after the VM boots, so wait for it.
+      for _ in $(seq 1 120); do [ -e "$dev" ] && break; sleep 5; done
+      [ -e "$dev" ] || { echo "data volume $dev never appeared" >&2; exit 1; }
+      if ! blkid "$dev" >/dev/null 2>&1; then
+        mkfs.ext4 -m 1 -L tvdata "$dev"   # 1% root reserve, not 5% (7 GB)
+      fi
+      mkdir -p /var/lib/tickvault
+      grep -q 'LABEL=tvdata' /etc/fstab || \
+        echo 'LABEL=tvdata /var/lib/tickvault ext4 defaults,noatime,nofail 0 2' >> /etc/fstab
+      systemctl daemon-reload
+      mountpoint -q /var/lib/tickvault || mount /var/lib/tickvault
+      mkdir -p /var/lib/tickvault/data
+      chown -R tickvault:tickvault /var/lib/tickvault
+
+runcmd:
+  - [systemctl, enable, --now, docker]
+  - [usermod, -aG, docker, ubuntu]
+  - [/usr/local/sbin/tv-setup-data-volume]
+  - [mkdir, -p, /var/lib/node_exporter/textfile]
