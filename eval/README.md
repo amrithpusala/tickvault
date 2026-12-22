@@ -9,9 +9,11 @@
 
 1. Converts every events segment (`.seg`, or `.seg.zst` as tv-retention stores it) with
    `tv-col convert`, in two layouts:
-   - **TickVault**: the defaults (4096-row groups, 512-level snapshots, a full keyframe every
-     65536 rows). This is the layout behind the `book_at` numbers.
-   - **TickVault archive**: `--rows 65536`, so every group is a keyframe.
+   - **TickVault**: the defaults (4096-row groups, a full book every 65,536 rows and diffs in
+     between). `make bench` measures `book_at` on this layout.
+   - **TickVault archive**: `--keyframe-rows 262144`, a full book every 262,144 rows. It's
+     smaller for deep (Coinbase) books, and full-depth `book_at` is slower. `make bench` measures
+     that too (`bench_archive.json`).
    `convert` reads every file back and fails on any difference from the source.
 2. Builds the baselines from the same events (`tv-col export-flat` gives fixed-width rows):
    - **.seg.zst(9)**: the row segment compressed whole at zstd 9, as tv-retention stores it.
@@ -34,8 +36,9 @@
 
    over three ranges per feed (1 minute and 10 minutes starting a third of the way in, and the
    whole file). `tv-col scan` runs the same filter and aggregates, opening the file for every
-   query as DuckDB does. The eval stops if any result differs. DuckDB runs single-threaded and
-   with its default thread count; TickVault is single-threaded. Each number is the median of
+   query as DuckDB does. The eval stops if any result differs. DuckDB and `tv-col scan` each run
+   single-threaded and on every CPU (DuckDB's default; `tv-col scan --threads 0`). Thread
+   start-up is inside TickVault's timing; DuckDB keeps a thread pool. Each number is the median of
    `--repeat` runs (default 20) after one warm-up, with the files in the page cache.
 
 ## Reading the results

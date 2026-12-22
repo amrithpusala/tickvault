@@ -129,3 +129,41 @@ last success" turns orange after 26 h. Off-box archiving of raw beyond 30 days i
   `make eval` passes the documented live values.
 - Open: Coinbase full-depth book_at (p99 ~5 ms) and long-range scans (DuckDB 1.6-6.7x faster)
   miss. README "Columnar format" lists what would close each gap.
+
+## 2026-12-22: Columnar format v2, Phase 3b (snapshot diffs, stream body, parallel decode)
+Measured on the 30-minute recording (3,185,578 events) on the same laptop as Phase 3.
+- Snapshots are diffs between full keyframes (format v2). Each group stores the levels the
+  previous group changed, at their new sizes, instead of a top-512 snapshot. A full book is
+  stored when it isn't larger than the diff, after a snapshot message, and every keyframe_rows
+  rows. Full-depth Coinbase BTC book_at p99 fell from 4.6-5.4 ms to 0.90-1.34 ms (four runs).
+  The size win comes from spacing keyframes further apart, not from diffs alone. Each 37k-level
+  Coinbase BTC keyframe is about 200 KB, so at 65,536 rows Coinbase BTC only went from 7.29 to
+  7.10 bytes/event (Parquet: 5.80).
+- keyframe_rows trades Coinbase size against full-depth latency. Coinbase BTC, same build:
+  65,536: 7.10 B/ev, p99 0.89 ms; 131,072: 5.85, 1.38 ms; 262,144: 5.35, 2.4 ms. The default
+  stays 65,536 for the <1 ms goal. 262,144 is the archive setting (eval's tvc_archive), and the
+  only one that beats Parquet on Coinbase BTC. Kraken stores full books in every group (200
+  levels, never larger than a diff), so its size and latency don't depend on keyframe_rows.
+- The top-of-book fast path is gone: with diffs, every depth takes the same path. Coinbase
+  top-10/100 p99 went from 0.52-0.79 ms to 0.58-0.95 ms (median of four runs).
+- Diff merging is branchless (pairwise merges of the diffs, then one merge into the book). The
+  compare-and-branch version spent about 1.4x as long merging on Coinbase BTC: 353 µs p50
+  against 250 µs for the branchless one. Rewriting it to reuse its buffers made no difference.
+- Int columns use a stream body (bit 6 of the encoding byte): a byte-length nibble per value,
+  then the bytes. On whole-file scans it was about 35% faster than LEB128 varints, for +3.3%
+  bytes. Bit-packed blocks of 128 (DELTA_BINARY_PACKED style, tried and removed) were about as
+  fast but +19% bytes, or +13% with byte-aligned widths; block size 32/64/128 changed size by
+  under 1%. One width per block pays for the block's largest value, and varints don't.
+  Choosing the smaller of varint and stream per chunk picked varints almost everywhere, saving
+  0.7% and losing the speed, so the writer uses stream unless told otherwise (`--body`).
+- Snapshots use the stream body too: decoding a 37k-level keyframe went from about 500 µs to
+  270 µs.
+- The varint decoder stays one fused loop. Splitting decoding from the inverse transform,
+  needed for the stream body, made varint scans 10-15% slower.
+- Scans decode row groups on several threads (GroupDecoder: a decompressor and buffers per
+  thread, sharing the file descriptor and footer). Whole-file scans on every CPU went from
+  losing to DuckDB by 3.8-6.7x to winning by 1.2-2.5x. On one thread DuckDB still wins 5 of 6
+  feeds, by up to 1.5x. A profile shows zstd at about half of the remaining time; README lists
+  the next steps.
+- The writer is about 25% slower (3.4-5.7M events/s), because it encodes every group's full
+  book to compare its size with the diff. That's an open item.
