@@ -17,6 +17,7 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND CMAKE_CXX_COMPILER_VERSIO
 endif()
 
 option(TV_BUILD_TESTS "Build unit tests" ON)
+option(TV_BUILD_BENCH "Build benchmarks" ON)
 option(TV_WERROR "Treat warnings as errors" ON)
 option(TV_CLANG_TIDY "Run clang-tidy while compiling TickVault targets" OFF)
 set(TV_SANITIZE "" CACHE STRING "Sanitizer build: empty, address or undefined")
@@ -38,6 +39,10 @@ if(TV_BUILD_TESTS)
   find_package(GTest CONFIG REQUIRED)
   find_package(rapidcheck CONFIG REQUIRED)
   include(GoogleTest)
+endif()
+
+if(TV_BUILD_BENCH)
+  find_package(benchmark CONFIG REQUIRED)
 endif()
 
 add_subdirectory(libs)
