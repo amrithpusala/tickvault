@@ -161,13 +161,13 @@ class Writer {
 // Bits for Reader::read_columns. Dependencies (meta for price, size and seq; recv_ts for a
 // relative exchange_ts) are decoded automatically.
 namespace cols {
-inline constexpr std::uint8_t kMeta = 1U << 0U;
-inline constexpr std::uint8_t kRecvTs = 1U << 1U;
-inline constexpr std::uint8_t kExchangeTs = 1U << 2U;
-inline constexpr std::uint8_t kPrice = 1U << 3U;
-inline constexpr std::uint8_t kSize = 1U << 4U;
-inline constexpr std::uint8_t kSeq = 1U << 5U;
-inline constexpr std::uint8_t kAll = 0x3F;
+inline constexpr unsigned kMeta = 1U << 0U;
+inline constexpr unsigned kRecvTs = 1U << 1U;
+inline constexpr unsigned kExchangeTs = 1U << 2U;
+inline constexpr unsigned kPrice = 1U << 3U;
+inline constexpr unsigned kSize = 1U << 4U;
+inline constexpr unsigned kSeq = 1U << 5U;
+inline constexpr unsigned kAll = 0x3F;
 }  // namespace cols
 
 // One decoded row group, column by column. Columns not requested are left empty.
@@ -207,7 +207,7 @@ class Reader {
   [[nodiscard]] std::span<const GroupInfo> groups() const noexcept;
 
   // Decode the columns in `mask` (cols::*) of one group.
-  std::expected<void, FormatError> read_columns(std::size_t group, std::uint8_t mask,
+  std::expected<void, FormatError> read_columns(std::size_t group, unsigned mask,
                                                 GroupColumns& out);
   // The book before the group's first event.
   std::expected<void, FormatError> read_snapshot(std::size_t group, FlatBook& out);
