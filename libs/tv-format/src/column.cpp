@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <limits>
 #include <numeric>
@@ -16,6 +18,9 @@
 
 namespace tv::fmt {
 namespace {
+
+// The encoding byte's transform bits (below kStreamBit and kRelativeBit).
+constexpr unsigned kTransformMask = 0x3FU;
 
 std::uint64_t magnitude(std::int64_t v) noexcept {
   const auto u = static_cast<std::uint64_t>(v);
@@ -61,6 +66,170 @@ void transform(std::span<const std::int64_t> v, IntEncoding enc, std::span<const
   }
 }
 
+std::uint64_t load_u64(const std::uint8_t* p) noexcept {
+  std::uint64_t v = 0;
+  std::memcpy(&v, p, sizeof v);
+  if constexpr (std::endian::native == std::endian::big) {
+    v = std::byteswap(v);
+  }
+  return v;
+}
+
+// Stream body: one nibble per value (its byte length, 0-8; low nibble first), then each
+// value's zigzag bytes, little endian.
+// Value i's byte length from the control nibbles.
+unsigned nibble(const std::uint8_t* ctrl, std::size_t i) noexcept {
+  return (static_cast<unsigned>(ctrl[i / 2]) >> ((i & 1U) * 4U)) & 0xFU;
+}
+
+void put_stream(std::span<const std::int64_t> q, std::vector<std::uint8_t>& out) {
+  const std::size_t ctrl = out.size();
+  out.resize(ctrl + ((q.size() + 1) / 2), 0);
+  for (std::size_t i = 0; i < q.size(); ++i) {
+    std::uint64_t z = zigzag(q[i]);
+    const auto len = static_cast<unsigned>((std::bit_width(z) + 7) / 8);
+    std::uint8_t& c = out[ctrl + (i / 2)];
+    c = static_cast<std::uint8_t>(static_cast<unsigned>(c) | (len << ((i & 1U) * 4U)));
+    for (unsigned k = 0; k < len; ++k) {
+      out.push_back(static_cast<std::uint8_t>(z & 0xFFU));
+      z >>= 8U;
+    }
+  }
+}
+
+constexpr std::array<std::uint64_t, 9> kByteMask = {0,
+                                                    0xFF,
+                                                    0xFFFF,
+                                                    0xFFFFFF,
+                                                    0xFFFFFFFF,
+                                                    0xFFFFFFFFFF,
+                                                    0xFFFFFFFFFFFF,
+                                                    0xFFFFFFFFFFFFFF,
+                                                    ~std::uint64_t{0}};
+
+// One unaligned 8-byte load and a mask per value while 8 bytes remain, so there is no branch
+// on the data; the last few values go byte by byte.
+std::expected<void, ColumnError> read_stream(ByteReader& r, std::size_t count, std::int64_t* out) {
+  const auto ctrl = r.bytes((count + 1) / 2);
+  if (!ctrl) {
+    return std::unexpected(ColumnError::kTruncated);
+  }
+  const auto data = r.bytes(r.remaining());
+  const std::uint8_t* p = data->data();
+  const std::uint8_t* end = p + data->size();
+  const std::uint8_t* c = ctrl->data();
+  std::size_t i = 0;
+  for (; i < count; ++i) {
+    const unsigned len = nibble(c, i);
+    if (len > 8U) {
+      return std::unexpected(ColumnError::kEncoding);
+    }
+    if (end - p < 8) {
+      break;
+    }
+    out[i] = unzigzag(load_u64(p) & kByteMask[len]);
+    p += len;
+  }
+  for (; i < count; ++i) {
+    const unsigned len = nibble(c, i);
+    if (len > 8U || static_cast<std::size_t>(end - p) < std::size_t{len}) {
+      return std::unexpected(len > 8U ? ColumnError::kEncoding : ColumnError::kTruncated);
+    }
+    std::uint64_t z = 0;
+    for (unsigned k = 0; k < len; ++k) {
+      z |= static_cast<std::uint64_t>(p[k]) << (8U * k);
+    }
+    out[i] = unzigzag(z);
+    p += len;
+  }
+  if (p != end) {
+    return std::unexpected(ColumnError::kTrailing);
+  }
+  return {};
+}
+
+// Undo scale and transform in place: out holds q_i on entry, v_i on return.
+void inverse(IntEncoding enc, std::int64_t scale, std::span<const std::uint8_t> keys,
+             std::span<std::int64_t> out) noexcept {
+  if (scale != 1) {
+    for (std::int64_t& x : out) {
+      x = wrap_mul(x, scale);
+    }
+  }
+  switch (enc) {
+    case IntEncoding::kPlain:
+      return;
+    case IntEncoding::kDelta: {
+      std::int64_t prev = 0;
+      for (std::int64_t& x : out) {
+        prev = wrap_add(prev, x);
+        x = prev;
+      }
+      return;
+    }
+    case IntEncoding::kDeltaOfDelta: {
+      std::int64_t prev = 0;
+      std::int64_t d = 0;
+      for (std::size_t i = 0; i < out.size(); ++i) {
+        d = i < 2 ? out[i] : wrap_add(d, out[i]);
+        prev = wrap_add(prev, d);
+        out[i] = prev;
+      }
+      return;
+    }
+    case IntEncoding::kDeltaByKey: {
+      std::array<std::int64_t, 2> prev{};
+      for (std::size_t i = 0; i < out.size(); ++i) {
+        std::int64_t& p = prev[keys[i] & 1U];
+        p = wrap_add(p, out[i]);
+        out[i] = p;
+      }
+      return;
+    }
+  }
+}
+
+// Varint body, decoded and inverted in one pass (a second pass over the values cost 10-15% of
+// a whole-file scan).
+std::expected<void, ColumnError> read_varints(ByteReader& r, IntEncoding enc, std::int64_t scale,
+                                              std::span<const std::uint8_t> keys,
+                                              std::span<std::int64_t> out) {
+  std::int64_t prev = 0;
+  std::int64_t prev_delta = 0;
+  std::array<std::int64_t, 2> by_key{};
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    const auto z = r.svarint();
+    if (!z) {
+      return std::unexpected(ColumnError::kTruncated);
+    }
+    const std::int64_t t = wrap_mul(*z, scale);
+    std::int64_t v = 0;
+    switch (enc) {
+      case IntEncoding::kPlain:
+        v = t;
+        break;
+      case IntEncoding::kDelta:
+        v = wrap_add(prev, t);
+        break;
+      case IntEncoding::kDeltaOfDelta: {
+        const std::int64_t d = i < 2 ? t : wrap_add(prev_delta, t);
+        v = wrap_add(prev, d);
+        prev_delta = d;
+        break;
+      }
+      case IntEncoding::kDeltaByKey: {
+        std::int64_t& p = by_key[keys[i] & 1U];
+        v = wrap_add(p, t);
+        p = v;
+        break;
+      }
+    }
+    prev = v;
+    out[i] = v;
+  }
+  return {};
+}
+
 }  // namespace
 
 std::string_view to_string(IntEncoding e) noexcept {
@@ -94,7 +263,7 @@ std::string_view to_string(ColumnError e) noexcept {
 }
 
 void encode_ints(std::span<const std::int64_t> values, IntEncoding encoding, bool relative,
-                 const IntContext& ctx, std::vector<std::uint8_t>& out) {
+                 const IntContext& ctx, std::vector<std::uint8_t>& out, bool stream) {
   std::vector<std::int64_t> rel;
   std::span<const std::int64_t> src = values;
   if (relative) {
@@ -120,11 +289,21 @@ void encode_ints(std::span<const std::int64_t> values, IntEncoding encoding, boo
   const auto scale = static_cast<std::int64_t>(g);
 
   out.reserve(out.size() + 2 + t.size());
-  out.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(encoding) |
-                                          (relative ? kRelativeBit : std::uint8_t{0})));
+  out.push_back(static_cast<std::uint8_t>(static_cast<unsigned>(encoding) |
+                                          (relative ? unsigned{kRelativeBit} : 0U) |
+                                          (stream ? unsigned{kStreamBit} : 0U)));
   put_varint(out, g);
+  if (scale != 1) {
+    for (std::int64_t& x : t) {
+      x /= scale;
+    }
+  }
+  if (stream) {
+    put_stream(t, out);
+    return;
+  }
   for (const std::int64_t x : t) {
-    put_svarint(out, scale == 1 ? x : x / scale);
+    put_svarint(out, x);
   }
 }
 
@@ -137,7 +316,8 @@ std::expected<void, ColumnError> decode_ints(std::span<const std::uint8_t> bytes
     return std::unexpected(ColumnError::kTruncated);
   }
   const bool relative = (*head & kRelativeBit) != 0;
-  const auto enc_raw = static_cast<std::uint8_t>(*head & static_cast<std::uint8_t>(~kRelativeBit));
+  const bool stream = (*head & kStreamBit) != 0;
+  const auto enc_raw = static_cast<std::uint8_t>(unsigned{*head} & kTransformMask);
   if (enc_raw >= kIntEncodingCount) {
     return std::unexpected(ColumnError::kEncoding);
   }
@@ -154,47 +334,25 @@ std::expected<void, ColumnError> decode_ints(std::span<const std::uint8_t> bytes
     return std::unexpected(ColumnError::kEncoding);
   }
   const auto scale = static_cast<std::int64_t>(*g);
-  // Every value takes at least one byte: reject a count the bytes can't hold before resizing.
-  if (r.remaining() < count) {
+  // Reject a count the bytes can't hold before resizing: a varint takes at least a byte per
+  // value, the stream body half a byte.
+  const std::size_t min_bytes = stream ? (count + 1) / 2 : count;
+  if (r.remaining() < min_bytes) {
     return std::unexpected(ColumnError::kTruncated);
   }
   out.resize(count);
-
-  std::int64_t prev = 0;
-  std::int64_t prev_delta = 0;
-  std::array<std::int64_t, 2> by_key{};
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto z = r.svarint();
-    if (!z) {
-      return std::unexpected(ColumnError::kTruncated);
+  if (stream) {
+    if (auto e = read_stream(r, count, out.data()); !e) {
+      return e;
     }
-    const std::int64_t t = wrap_mul(*z, scale);
-    std::int64_t v = 0;
-    switch (enc) {
-      case IntEncoding::kPlain:
-        v = t;
-        break;
-      case IntEncoding::kDelta:
-        v = wrap_add(prev, t);
-        break;
-      case IntEncoding::kDeltaOfDelta: {
-        const std::int64_t d = i < 2 ? t : wrap_add(prev_delta, t);
-        v = wrap_add(prev, d);
-        prev_delta = d;
-        break;
-      }
-      case IntEncoding::kDeltaByKey: {
-        std::int64_t& p = by_key[ctx.keys[i] & 1U];
-        v = wrap_add(p, t);
-        p = v;
-        break;
-      }
+    inverse(enc, scale, ctx.keys, out);
+  } else {
+    if (auto e = read_varints(r, enc, scale, ctx.keys, out); !e) {
+      return e;
     }
-    prev = v;
-    out[i] = v;
-  }
-  if (!r.done()) {
-    return std::unexpected(ColumnError::kTrailing);
+    if (!r.done()) {
+      return std::unexpected(ColumnError::kTrailing);
+    }
   }
   if (relative) {
     for (std::size_t i = 0; i < count; ++i) {
@@ -204,11 +362,15 @@ std::expected<void, ColumnError> decode_ints(std::span<const std::uint8_t> bytes
   return {};
 }
 
+bool peek_stream(std::span<const std::uint8_t> bytes) noexcept {
+  return !bytes.empty() && (bytes[0] & kStreamBit) != 0 && peek_encoding(bytes).has_value();
+}
+
 std::optional<IntEncoding> peek_encoding(std::span<const std::uint8_t> bytes) noexcept {
   if (bytes.empty()) {
     return std::nullopt;
   }
-  const auto e = static_cast<std::uint8_t>(bytes[0] & static_cast<std::uint8_t>(~kRelativeBit));
+  const auto e = static_cast<std::uint8_t>(unsigned{bytes[0]} & kTransformMask);
   if (e >= kIntEncodingCount) {
     return std::nullopt;
   }

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <random>
 #include <span>
 #include <utility>
 #include <vector>
@@ -91,14 +92,16 @@ RC_GTEST_PROP(IntColumn, RoundTripsEveryEncoding, ()) {
   const auto values = *values_gen();
   const auto enc = *rc::gen::elementOf(kEncodings);
   const bool relative = *rc::gen::arbitrary<bool>();
+  const bool stream = *rc::gen::arbitrary<bool>();
   Encoded e;
   e.keys = *rc::gen::container<std::vector<std::uint8_t>>(values.size(),
                                                           rc::gen::inRange<std::uint8_t>(0, 2));
   e.reference = *rc::gen::container<std::vector<std::int64_t>>(values.size(),
                                                                rc::gen::arbitrary<std::int64_t>());
   const IntContext ctx{.keys = e.keys, .reference = e.reference};
-  tv::fmt::encode_ints(values, enc, relative, ctx, e.bytes);
+  tv::fmt::encode_ints(values, enc, relative, ctx, e.bytes, stream);
   RC_ASSERT(tv::fmt::peek_encoding(e.bytes) == enc);
+  RC_ASSERT(tv::fmt::peek_stream(e.bytes) == stream);
 
   std::vector<std::int64_t> back;
   const auto r = tv::fmt::decode_ints(e.bytes, values.size(), ctx, back);
@@ -111,7 +114,7 @@ RC_GTEST_PROP(IntColumn, TruncationIsAnErrorNotACrash, ()) {
   const auto enc =
       *rc::gen::element(IntEncoding::kPlain, IntEncoding::kDelta, IntEncoding::kDeltaOfDelta);
   std::vector<std::uint8_t> bytes;
-  tv::fmt::encode_ints(values, enc, false, {}, bytes);
+  tv::fmt::encode_ints(values, enc, false, {}, bytes, *rc::gen::arbitrary<bool>());
   const auto cut = *rc::gen::inRange<std::size_t>(0, bytes.size());
   std::vector<std::int64_t> back;
   const auto r = tv::fmt::decode_ints(std::span(bytes).first(cut), values.size(), {}, back);
@@ -125,6 +128,32 @@ RC_GTEST_PROP(IntColumn, ArbitraryBytesNeverCrash,
   std::vector<std::int64_t> back;
   // Either outcome is fine; reading out of bounds (caught by ASan) is not.
   static_cast<void>(tv::fmt::decode_ints(bytes, count, {.keys = keys, .reference = ref}, back));
+}
+
+// Every stream byte length (0-8) at every position relative to the end of the data, so both
+// the 8-byte-load fast path and the byte-wise tail decode each length.
+TEST(IntColumn, StreamRoundTripsEveryLength) {
+  std::mt19937_64 rng(1);  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed)
+  for (unsigned len = 0; len <= 8; ++len) {
+    for (const std::size_t n : {std::size_t{1}, std::size_t{2}, std::size_t{9}, std::size_t{300}}) {
+      std::vector<std::int64_t> values(n);
+      for (std::int64_t& v : values) {
+        // A zigzag value of exactly `len` bytes: top byte nonzero.
+        std::uint64_t z = 0;
+        if (len > 0) {
+          const std::uint64_t top = std::uint64_t{1} << (8U * (len - 1));
+          const std::uint64_t mask = len == 8 ? ~std::uint64_t{0} : (top << 8U) - 1U;
+          z = (rng() & mask) | top;
+        }
+        v = tv::fmt::unzigzag(z);
+      }
+      std::vector<std::uint8_t> bytes;
+      tv::fmt::encode_ints(values, IntEncoding::kPlain, false, {}, bytes, true);
+      std::vector<std::int64_t> back;
+      ASSERT_TRUE(tv::fmt::decode_ints(bytes, n, {}, back).has_value()) << len << " " << n;
+      ASSERT_EQ(back, values) << "len=" << len << " n=" << n;
+    }
+  }
 }
 
 TEST(IntColumn, ScalesByGcd) {
