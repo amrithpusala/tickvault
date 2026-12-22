@@ -144,7 +144,7 @@ TEST(IntColumn, MissingContextIsAnError) {
   const std::vector<std::int64_t> v = {1, 2, 3};
   const std::vector<std::uint8_t> keys = {0, 1, 0};
   std::vector<std::uint8_t> bytes;
-  tv::fmt::encode_ints(v, IntEncoding::kDeltaByKey, false, {.keys = keys}, bytes);
+  tv::fmt::encode_ints(v, IntEncoding::kDeltaByKey, false, {.keys = keys, .reference = {}}, bytes);
   std::vector<std::int64_t> back;
   EXPECT_EQ(tv::fmt::decode_ints(bytes, v.size(), {}, back).error(), ColumnError::kEncoding);
 }

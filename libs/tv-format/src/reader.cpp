@@ -79,7 +79,7 @@ struct Reader::Impl {
   std::expected<void, FormatError> load(std::size_t group, Chunk c,
                                         std::vector<std::uint8_t>& out) {
     if (group >= footer.groups.size()) {
-      return std::unexpected(FormatError{.kind = FormatError::Kind::kRange});
+      return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
     }
     const ChunkRef& ref = footer.groups[group].chunks[static_cast<std::size_t>(c)];
     stored.resize(ref.stored_len);
@@ -126,7 +126,7 @@ std::expected<Reader, FormatError> Reader::open(const std::filesystem::path& pat
   impl->size = static_cast<std::uint64_t>(st.st_size);
   const std::uint64_t min_size = detail::kHeaderMagic.size() + detail::kTrailerSize;
   if (impl->size < min_size) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kBadMagic});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kBadMagic, .what = {}});
   }
   std::array<std::uint8_t, detail::kHeaderMagic.size()> head{};
   if (auto r = pread_all(fd, 0, head); !r) {
@@ -139,7 +139,7 @@ std::expected<Reader, FormatError> Reader::open(const std::filesystem::path& pat
   if (head != detail::kHeaderMagic ||
       !std::equal(detail::kTrailerMagic.begin(), detail::kTrailerMagic.end(),
                   trailer.begin() + 8)) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kBadMagic});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kBadMagic, .what = {}});
   }
   ByteReader tr(trailer);
   const std::uint32_t footer_len = tr.fixed<std::uint32_t>().value_or(0);
@@ -188,7 +188,7 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigne
                                                       GroupColumns& out) {
   Impl& r = *impl_;
   if (group >= r.footer.groups.size()) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kRange});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
   }
   const std::size_t rows = r.footer.groups[group].rows;
   out.rows = rows;
@@ -217,18 +217,19 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigne
     }
   }
   if ((mask & cols::kExchangeTs) != 0) {
-    if (auto e = r.ints(group, Chunk::kExchangeTs, {.reference = out.recv_ts}, out.exchange_ts);
+    if (auto e = r.ints(group, Chunk::kExchangeTs, {.keys = {}, .reference = out.recv_ts},
+                        out.exchange_ts);
         !e) {
       return e;
     }
   }
   if ((mask & cols::kPrice) != 0) {
-    if (auto e = r.ints(group, Chunk::kPrice, {.keys = r.keys}, out.price); !e) {
+    if (auto e = r.ints(group, Chunk::kPrice, {.keys = r.keys, .reference = {}}, out.price); !e) {
       return e;
     }
   }
   if ((mask & cols::kSize) != 0) {
-    if (auto e = r.ints(group, Chunk::kSize, {.keys = r.keys}, out.size); !e) {
+    if (auto e = r.ints(group, Chunk::kSize, {.keys = r.keys, .reference = {}}, out.size); !e) {
       return e;
     }
   }

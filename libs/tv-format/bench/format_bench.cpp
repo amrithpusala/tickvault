@@ -93,10 +93,10 @@ void book_at(benchmark::State& state, const fs::path& p, bool cold, std::size_t 
       auto r = tv::fmt::Reader::open(p);
       tv::fmt::Reconstructor once(*r);
       const auto info = once.book_at(t, book, depth);
-      keyframe_path += info && info->keyframe_path ? 1 : 0;
+      keyframe_path += info && info->keyframe_path ? 1U : 0U;
     } else {
       const auto info = rec.book_at(t, book, depth);
-      keyframe_path += info && info->keyframe_path ? 1 : 0;
+      keyframe_path += info && info->keyframe_path ? 1U : 0U;
     }
     ns.push_back(std::chrono::duration<double, std::nano>(Clock::now() - start).count());
     levels += book.bid_count() + book.ask_count();
