@@ -107,3 +107,25 @@ peak is just before the 00:30 run:
 If retention stops running, the volume fills in about 5 days at 10.5 GB/day. Grafana's "Data
 volume free" turns orange under 40 GB and red under 25 GB (about 2 days left), and "Retention:
 last success" turns orange after 26 h. Off-box archiving of raw beyond 30 days is still open.
+
+## 2026-12-22: Columnar format (.tvc), Phase 3
+- One file per feed and hour, mirroring the events segments. Row groups hold one zstd chunk per
+  column. Integer chunks try several encodings and keep the smallest after zstd, recording the
+  choice in the chunk, so readers need no configuration. Measured on the 30-minute run: delta won
+  every timestamp chunk (delta-of-delta never did: events of one message share a timestamp),
+  delta-by-side won every price chunk, and plain zigzag won every size chunk.
+- 4096-row groups, not 64k. With 64k-row groups book_at p99 was 4-8 ms: decoding a group alone
+  took ~1 ms. With 4096 rows the group path takes 150-220 µs at p50.
+- Snapshots keep the best 512 levels per side, with a full keyframe every 65,536 rows. Full
+  snapshots in every 4096-row group made Coinbase files 6-7x larger (37k levels each). OKX's
+  books are 400 per side, so 512 makes every OKX group a keyframe. With 256, 95% of OKX
+  full-depth queries took the keyframe path (p99 5.6 ms).
+- book_at is defined on the running max of recv_ts (a wall clock that can step back), so time
+  keys never decrease within a file.
+- FlatBook (sorted vectors, best level last) replaces std::map for reconstruction, and replay
+  uses one sort plus one merge per run of events. Per-event inserts were quadratic on Coinbase
+  snapshots, which arrive best first (p99 87 ms).
+- Kraken display precision isn't in the event stream. `tv-col verify` takes it as a flag, and
+  `make eval` passes the documented live values.
+- Open: Coinbase full-depth book_at (p99 ~5 ms) and long-range scans (DuckDB 1.6-6.7x faster)
+  miss. README "Columnar format" lists what would close each gap.
