@@ -91,6 +91,15 @@ Scans decode row groups on several threads (`scan.hpp`).
 
 ### Results (30-minute recording, 6 feeds, 3,185,578 events; Apple M-series laptop, 10 CPUs, 2026-12-22)
 
+Every number below comes from the Phase 1 acceptance run of 2026-12-21, which is kept at `~/counterflow-data/run-2026-12-21`. That directory holds the `events/` and `raw/` segments of all six feeds, checked with `tv-inspect`. To reproduce the numbers:
+
+```sh
+make bench DATA=~/counterflow-data/run-2026-12-21   # book_at, decode/encode -> runs/<time>/bench*.json
+make eval  DATA=~/counterflow-data/run-2026-12-21   # size, verify, scans vs DuckDB -> runs/<time>/eval/
+```
+
+Latencies vary from run to run on a laptop, so compare runs from the same machine.
+
 **Integrity**, from the columnar files: 681,444 Kraken CRC32 checks with 0 failures and 34,406 OKX seq links with 0 breaks. The book before every group equals the replayed book, and every random `book_at` probe matches a full replay.
 
 **Size**, in bytes per event, with zstd 3 for every compressed format:
