@@ -1,0 +1,5 @@
+# The image only packages prebuilt binaries; keep the build context tiny.
+*
+!build/release/apps/tv-recorder/tv-recorder
+!build/release/apps/tv-recorder/tv-inspect
+!infra/image/tv-retention
