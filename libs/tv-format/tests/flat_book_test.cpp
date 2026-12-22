@@ -55,6 +55,27 @@ RC_GTEST_PROP(FlatBook, MatchesOrderBook, ()) {
   RC_ASSERT(flat.to_order_book() == ref);
 }
 
+// The batch path must equal the one-at-a-time path, from any starting book, including runs
+// with snapshot clears in the middle.
+RC_GTEST_PROP(FlatBook, ApplyEventsEqualsSequentialApply, ()) {
+  const auto before = *ops_gen();
+  const auto run = *ops_gen();
+  FlatBook seq;
+  for (const Op& op : before) {
+    seq.apply_event(op.side, op.price, op.size, op.flags);
+  }
+  FlatBook batch = seq;
+  std::vector<tv::fmt::BookUpdate> updates;
+  for (const Op& op : run) {
+    seq.apply_event(op.side, op.price, op.size, op.flags);
+    updates.push_back(tv::fmt::BookUpdate{
+        .price = op.price, .size = op.size, .side = op.side, .flags = op.flags});
+  }
+  batch.apply_events(updates);
+  RC_ASSERT(batch.valid());
+  RC_ASSERT(batch == seq);
+}
+
 TEST(FlatBook, BestLevelsAreAtIndexZero) {
   FlatBook b;
   b.apply(tv::Side::kBid, 100, 1);
