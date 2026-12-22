@@ -145,10 +145,11 @@ def main() -> None:
     tv = str(args.tv_col.resolve())
     segs = find_segments(args.data)
 
-    # TickVault: the default (query) layout and an archive layout of 64k-row keyframe groups.
+    # TickVault: the default layout (a full book every 65,536 rows: book_at under 1 ms) and an
+    # archive layout with a full book every 262,144 rows (smaller, slower full-depth book_at).
     layouts = {
         "tvc": ["--level", str(args.level)],
-        "tvc_archive": ["--level", str(args.level), "--rows", "65536"],
+        "tvc_archive": ["--level", str(args.level), "--keyframe-rows", "262144"],
     }
     for name, opts in layouts.items():
         print(f"converting ({name}) ...", file=sys.stderr)
@@ -231,6 +232,13 @@ def main() -> None:
             tvres = json.loads(run([tv, "scan", "--repeat", str(args.repeat), f["tvc"], str(t0), str(t1)]))
             entry = {"t0": t0, "t1": t1, "tvc_median_us": tvres["median_us"], "tvc_min_us": tvres["min_us"]}
             want = (tvres["count"], tvres["sum_size"], tvres["min_price"], tvres["max_price"])
+            # Every hardware thread, as DuckDB's default.
+            mt = json.loads(run([tv, "scan", "--repeat", str(args.repeat), "--threads", "0",
+                                 f["tvc"], str(t0), str(t1)]))
+            if (mt["count"], mt["sum_size"], mt["min_price"], mt["max_price"]) != want:
+                sys.exit(f"multi-threaded tv-col scan differs for {f['feed']} {rname}")
+            entry["tvc_mt_median_us"] = mt["median_us"]
+            entry["tvc_mt_min_us"] = mt["min_us"]
             for variant, p in f["parquet"].items():
                 for label, con in [("1t", con1), (f"{threads}t", conn)]:
                     row, times = time_duckdb(con, Path(p), t0, t1, args.repeat)
@@ -292,7 +300,8 @@ def render(r: dict) -> str:
     lines.append("")
     lines.append("### Time-range scan (median µs; count, sum(size), min/max(price) where recv_ts in range)")
     lines.append("")
-    keys = [("tvc_median_us", "TickVault (1 thread)"),
+    keys = [("tvc_median_us", "TickVault 1t"),
+            ("tvc_mt_median_us", f"TickVault {r['machine']['cpus']}t"),
             ("duckdb_default_1t_median_us", "DuckDB Parquet default 1t"),
             ("duckdb_tuned_1t_median_us", "DuckDB Parquet tuned 1t"),
             ("duckdb_default_mt_median_us", f"DuckDB Parquet default {r['duckdb_threads_mt']}t"),

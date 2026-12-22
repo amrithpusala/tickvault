@@ -48,6 +48,11 @@ bench: release check-data
 	./build/release/apps/tv-col/tv-col convert --out $(RUN_DIR)/tvc $(DATA)/events
 	TV_BENCH_DATA=$(RUN_DIR)/tvc ./build/release/libs/tv-format/tv_format_bench \
 	  --benchmark_out=$(RUN_DIR)/bench.json --benchmark_out_format=json
+	# Full-depth book_at on the archive layout (fewer full books; eval.py's tvc_archive).
+	./build/release/apps/tv-col/tv-col convert --keyframe-rows 262144 --out $(RUN_DIR)/tvc_archive $(DATA)/events
+	TV_BENCH_DATA=$(RUN_DIR)/tvc_archive ./build/release/libs/tv-format/tv_format_bench \
+	  --benchmark_filter='^book_at/full/' \
+	  --benchmark_out=$(RUN_DIR)/bench_archive.json --benchmark_out_format=json
 	@echo "bench: results in $(RUN_DIR)"
 
 eval: release check-data
