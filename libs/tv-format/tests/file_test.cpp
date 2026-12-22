@@ -177,7 +177,7 @@ TEST(File, RejectsOtherFeedsAndWritesAfterFinish) {
   const tv::testing::TempDir dir;
   auto w = Writer::create(dir.path() / "f.tvc", Exchange::kKraken, test_symbol());
   ASSERT_TRUE(w.has_value());
-  BookEvent ev{.exchange = Exchange::kOkx, .symbol = test_symbol()};
+  BookEvent ev{.exchange = Exchange::kOkx, .symbol = test_symbol(), .price = {}, .size = {}};
   EXPECT_EQ(w->append(ev).error().kind, FormatError::Kind::kMixedFeed);
   ev.exchange = Exchange::kKraken;
   ev.symbol = tv::Symbol::make("ETH/USD").value();
@@ -195,7 +195,10 @@ TEST(File, UnfinishedWriterLeavesNoFile) {
     auto w = Writer::create(path, Exchange::kKraken, test_symbol());
     ASSERT_TRUE(w.has_value());
     ASSERT_TRUE(
-        w->append(BookEvent{.exchange = Exchange::kKraken, .symbol = test_symbol()}).has_value());
+        w
+            ->append(BookEvent{
+                .exchange = Exchange::kKraken, .symbol = test_symbol(), .price = {}, .size = {}})
+            .has_value());
   }
   EXPECT_TRUE(std::filesystem::is_empty(dir.path()));
 }

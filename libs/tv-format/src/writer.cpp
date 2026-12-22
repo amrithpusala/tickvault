@@ -256,14 +256,18 @@ struct Writer::Impl {
       return r;
     }
     if (auto r = put_int_chunk(Chunk::kExchangeTs, exchange_ts, kExchangeCandidates,
-                               {.reference = recv_ts});
+                               {.keys = {}, .reference = recv_ts});
         !r) {
       return r;
     }
-    if (auto r = put_int_chunk(Chunk::kPrice, price, kPriceCandidates, {.keys = keys}); !r) {
+    if (auto r =
+            put_int_chunk(Chunk::kPrice, price, kPriceCandidates, {.keys = keys, .reference = {}});
+        !r) {
       return r;
     }
-    if (auto r = put_int_chunk(Chunk::kSize, size, kSizeCandidates, {.keys = keys}); !r) {
+    if (auto r =
+            put_int_chunk(Chunk::kSize, size, kSizeCandidates, {.keys = keys, .reference = {}});
+        !r) {
       return r;
     }
     if (auto r = put_bytes_chunk(Chunk::kSeq, seq); !r) {
@@ -320,10 +324,10 @@ std::expected<Writer, FormatError> Writer::create(const std::filesystem::path& p
 std::expected<void, FormatError> Writer::append(const BookEvent& ev) {
   Impl& w = *impl_;
   if (w.finished) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kClosed});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kClosed, .what = {}});
   }
   if (ev.exchange != w.footer.exchange || ev.symbol != w.footer.symbol) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kMixedFeed});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kMixedFeed, .what = {}});
   }
   if (w.meta.empty()) {
     w.start_group();
@@ -366,7 +370,7 @@ std::expected<void, FormatError> Writer::append(const BookEvent& ev) {
 std::expected<void, FormatError> Writer::finish() {
   Impl& w = *impl_;
   if (w.finished) {
-    return std::unexpected(FormatError{.kind = FormatError::Kind::kClosed});
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kClosed, .what = {}});
   }
   w.finished = true;
   if (auto r = w.flush_group(); !r) {
