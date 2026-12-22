@@ -208,20 +208,33 @@ struct Writer::Impl {
                                                  const std::array<Candidate, N>& candidates,
                                                  const IntContext& ctx) {
     const std::size_t tries = options.adaptive ? N : 1;
+    using Body = WriterOptions::Body;
+    const bool try_varint = options.body != Body::kStream;
+    const bool try_stream = options.body != Body::kVarint;
     std::size_t best = 0;
+    bool best_is_stream = false;
+    bool first = true;
     for (std::size_t i = 0; i < tries; ++i) {
-      raw.clear();
-      encode_ints(values, candidates[i].encoding, candidates[i].relative, ctx, raw);
-      if (auto r = compressor.compress(raw, packed); !r) {
-        return std::unexpected(
-            FormatError{.kind = FormatError::Kind::kColumn, .column = r.error(), .what = "zstd"});
-      }
-      if (i == 0 || packed.size() < best_packed.size()) {
-        best = i;
-        std::swap(best_raw, raw);
-        std::swap(best_packed, packed);
+      for (const bool stream : {false, true}) {
+        if ((stream && !try_stream) || (!stream && !try_varint)) {
+          continue;
+        }
+        raw.clear();
+        encode_ints(values, candidates[i].encoding, candidates[i].relative, ctx, raw, stream);
+        if (auto r = compressor.compress(raw, packed); !r) {
+          return std::unexpected(
+              FormatError{.kind = FormatError::Kind::kColumn, .column = r.error(), .what = "zstd"});
+        }
+        if (first || packed.size() < best_packed.size()) {
+          best = i;
+          best_is_stream = stream;
+          first = false;
+          std::swap(best_raw, raw);
+          std::swap(best_packed, packed);
+        }
       }
     }
+    stats.stream_chunks[static_cast<std::size_t>(c)] += best_is_stream ? 1U : 0U;
     const Candidate& won = candidates[best];
     ++stats.chosen[static_cast<std::size_t>(c)][static_cast<std::size_t>(won.encoding) +
                                                 (won.relative ? kIntEncodingCount : 0U)];

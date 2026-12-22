@@ -128,13 +128,14 @@ void encode_levels(std::uint8_t kind, std::span<const FlatLevel> bids,
     }
   }
   std::vector<std::uint8_t> price_bytes;
-  encode_ints(prices, IntEncoding::kDelta, false, {}, price_bytes);
+  // Stream bodies: a 37k-level Coinbase keyframe decodes in about half the time of varints.
+  encode_ints(prices, IntEncoding::kDelta, false, {}, price_bytes, true);
   out.push_back(kind);
   put_varint(out, bids.size());
   put_varint(out, asks.size());
   put_varint(out, price_bytes.size());
   out.insert(out.end(), price_bytes.begin(), price_bytes.end());
-  encode_ints(sizes, IntEncoding::kPlain, false, {}, out);
+  encode_ints(sizes, IntEncoding::kPlain, false, {}, out, true);
 }
 
 // Sorted worst to best with unique prices; sizes positive (full) or non-negative (diff).

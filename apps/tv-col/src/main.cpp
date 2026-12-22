@@ -1,6 +1,7 @@
 // tv-col: convert recorded event segments to the columnar format and check the result.
 //
-//   tv-col convert [--rows N] [--keyframe-rows N] [--level L] [--fixed] --out DIR INPUT...
+//   tv-col convert [--rows N] [--keyframe-rows N] [--body stream|varint|smallest]
+//                  [--level L] [--fixed] --out DIR INPUT...
 //       .seg / .seg.zst (files or directories) -> DIR/<exchange>/<symbol>/<date>/<HH>.tvc.
 //       Every file is read back and compared event by event; any difference fails the run.
 //   tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] FILE.tvc...
@@ -108,8 +109,8 @@ Args parse_args(std::span<char*> argv, const std::vector<std::string>& valued) {
 int cmd_convert(const Args& a) {
   const auto out_dir = a.get("--out");
   if (!out_dir || a.pos.empty()) {
-    err("usage: tv-col convert [--rows N] [--keyframe-rows N] [--level L] [--fixed] --out DIR "
-        "INPUT...\n");
+    err("usage: tv-col convert [--rows N] [--keyframe-rows N] [--body stream|varint|smallest] "
+        "[--level L] [--fixed] --out DIR INPUT...\n");
     return 2;
   }
   tv::fmt::WriterOptions opts;
@@ -118,6 +119,19 @@ int cmd_convert(const Args& a) {
   }
   if (const auto v = a.get("--keyframe-rows")) {
     opts.keyframe_rows = static_cast<std::uint32_t>(std::stoul(*v));
+  }
+  if (const auto v = a.get("--body")) {
+    using B = tv::fmt::WriterOptions::Body;
+    if (*v == "varint") {
+      opts.body = B::kVarint;
+    } else if (*v == "stream") {
+      opts.body = B::kStream;
+    } else if (*v == "smallest") {
+      opts.body = B::kSmallest;
+    } else {
+      err("--body must be stream, varint or smallest\n");
+      return 2;
+    }
   }
   if (const auto v = a.get("--level")) {
     opts.zstd_level = std::stoi(*v);
@@ -530,7 +544,9 @@ int cmd_info(const Args& a) {
           if (const auto e = r->read_chunk(g, kind, bytes); e && !bytes.empty()) {
             const auto e2 = tv::fmt::peek_encoding(bytes);
             const bool rel = (bytes[0] & tv::fmt::kRelativeBit) != 0;
-            ++enc[c][std::string(e2 ? tv::fmt::to_string(*e2) : "?") + (rel ? "(rel)" : "")];
+            const bool st = tv::fmt::peek_stream(bytes);
+            ++enc[c][std::string(e2 ? tv::fmt::to_string(*e2) : "?") + (rel ? "(rel)" : "") +
+                     (st ? "" : "(varint)")];
           }
         }
       }
@@ -563,8 +579,9 @@ int main(int argc, char** argv) {
       return 2;
     }
     const std::string cmd = args[1];
-    const Args a = parse_args(args.subspan(2), {"--out", "--rows", "--keyframe-rows", "--level",
-                                                "--kraken-precision", "--probes", "--repeat"});
+    const Args a =
+        parse_args(args.subspan(2), {"--out", "--rows", "--keyframe-rows", "--body", "--level",
+                                     "--kraken-precision", "--probes", "--repeat"});
     if (cmd == "convert") {
       return cmd_convert(a);
     }

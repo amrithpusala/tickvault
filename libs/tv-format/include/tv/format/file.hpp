@@ -138,6 +138,10 @@ struct WriterOptions {
   int zstd_level = 3;
   // Try each candidate encoding per int chunk and keep the smallest. Off: first candidate.
   bool adaptive = true;
+  // How int chunks store their values (column.hpp): LEB128 varints, the stream body, or
+  // whichever is smaller after zstd (each candidate encoding tried both ways).
+  enum class Body : std::uint8_t { kVarint, kStream, kSmallest };
+  Body body = Body::kStream;
 };
 
 // Encoded column variants: IntEncoding value, plus kIntEncodingCount when relative.
@@ -153,6 +157,7 @@ struct WriterStats {
   std::array<std::uint64_t, kChunkCount> raw_bytes{};
   // How often each encoding won, per chunk (int chunks only).
   std::array<std::array<std::uint32_t, kEncodingVariants>, kChunkCount> chosen{};
+  std::array<std::uint32_t, kChunkCount> stream_chunks{};  // int chunks with the stream body
 };
 
 class Writer {
