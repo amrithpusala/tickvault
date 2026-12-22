@@ -30,6 +30,23 @@ struct FlatLevel {
   friend bool operator==(const FlatLevel&, const FlatLevel&) = default;
 };
 
+// The net effect of a run of updates without a snapshot clear: every price the run touched on
+// each side, worst to best, with its final size (0: the level was removed).
+struct BookDiff {
+  std::vector<FlatLevel> bids;
+  std::vector<FlatLevel> asks;
+  [[nodiscard]] std::size_t size() const noexcept { return bids.size() + asks.size(); }
+  void clear() noexcept {
+    bids.clear();
+    asks.clear();
+  }
+  friend bool operator==(const BookDiff&, const BookDiff&) = default;
+};
+
+// Replace `out` with the net effect of `updates`. Precondition: no update clears the book
+// (kSnapshot | kBatchStart); such a run is not a diff.
+void collapse(std::span<const BookUpdate> updates, BookDiff& out);
+
 class FlatBook {
  public:
   void clear() noexcept {
@@ -53,6 +70,10 @@ class FlatBook {
   // merge: O(n log n + book) however the updates are ordered. apply() costs O(book) per insert
   // far from the top, which is quadratic for a 37k-level Coinbase snapshot sent best first.
   void apply_events(std::span<const BookUpdate> updates);
+
+  // Apply diffs in order (a later diff wins at the same price): the diffs are merged with each
+  // other pairwise, then into the book once per side, so the book is copied once, not per diff.
+  void apply_diffs(std::span<const BookDiff> diffs);
 
   // Keep only the best `depth` levels of each side.
   void truncate(std::size_t depth) noexcept;
@@ -99,6 +120,9 @@ class FlatBook {
   };
   std::vector<Pending> pending_;
   std::vector<FlatLevel> merged_;
+  std::vector<FlatLevel> diff_ops_;
+  std::vector<FlatLevel> diff_tmp_;
+  std::vector<std::size_t> diff_bounds_;
 };
 
 }  // namespace tv::fmt

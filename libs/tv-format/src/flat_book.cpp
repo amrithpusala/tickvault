@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace tv::fmt {
@@ -86,7 +88,169 @@ void merge_side(const std::vector<FlatLevel>& levels, const std::vector<Op>& ops
   out.insert(out.end(), levels.begin() + static_cast<std::ptrdiff_t>(i), levels.end());
 }
 
+// Merge two diff sides (each sorted worst to best, unique prices) onto the end of `out`; `b`
+// wins at equal prices.
+template <typename Before>
+void override_merge(std::span<const FlatLevel> a, std::span<const FlatLevel> b,
+                    std::vector<FlatLevel>& out) {
+  // Branchless: interleaved prices make a compare-and-branch merge mispredict about half the
+  // time. Each step writes one candidate and advances by flags.
+  const Before before;
+  const std::size_t base = out.size();
+  out.resize(base + a.size() + b.size());
+  FlatLevel* dst = out.data() + base;
+  std::size_t n = 0;
+  std::size_t i = 0;
+  std::size_t j = 0;
+  while (i < a.size() && j < b.size()) {
+    const bool take_a = before(a[i].price, b[j].price);
+    const bool same = a[i].price == b[j].price;
+    dst[n++] = take_a ? a[i] : b[j];
+    i += static_cast<std::size_t>(take_a || same);
+    j += static_cast<std::size_t>(!take_a);
+  }
+  for (; i < a.size(); ++i) {
+    dst[n++] = a[i];
+  }
+  for (; j < b.size(); ++j) {
+    dst[n++] = b[j];
+  }
+  out.resize(base + n);
+}
+
+// Apply `ops` (worst to best, unique prices, size 0 = remove) to `levels`, into `out`.
+template <typename Before>
+void apply_unique_ops(const std::vector<FlatLevel>& levels, const std::vector<FlatLevel>& ops,
+                      std::vector<FlatLevel>& out) {
+  const Before before;
+  out.resize(levels.size() + ops.size());
+  FlatLevel* dst = out.data();
+  std::size_t n = 0;
+  std::size_t i = 0;
+  std::size_t j = 0;
+  while (i < levels.size() && j < ops.size()) {
+    const bool take_level = before(levels[i].price, ops[j].price);
+    const bool same = levels[i].price == ops[j].price;
+    dst[n] = take_level ? levels[i] : ops[j];
+    n += static_cast<std::size_t>(take_level || ops[j].size > 0);
+    i += static_cast<std::size_t>(take_level || same);
+    j += static_cast<std::size_t>(!take_level);
+  }
+  for (; i < levels.size(); ++i) {
+    dst[n++] = levels[i];
+  }
+  for (; j < ops.size(); ++j) {
+    dst[n] = ops[j];
+    n += static_cast<std::size_t>(ops[j].size > 0);
+  }
+  out.resize(n);
+}
+
+// Combine one side of every diff into `out`, later diffs winning. Bottom-up pairwise rounds
+// between two reused buffers (runs stay in diff order, so the later run is always `b`); the
+// first round reads the diffs in place.
+template <typename Before, typename Pick>
+void combine(std::span<const BookDiff> diffs, Pick pick, std::vector<FlatLevel>& out,
+             std::vector<FlatLevel>& tmp, std::vector<std::size_t>& bounds) {
+  std::vector<std::span<const FlatLevel>> runs;
+  runs.reserve(diffs.size());
+  for (const BookDiff& d : diffs) {
+    if (!pick(d).empty()) {
+      runs.emplace_back(pick(d));
+    }
+  }
+  out.clear();
+  if (runs.empty()) {
+    return;
+  }
+  if (runs.size() == 1) {
+    out.assign(runs.front().begin(), runs.front().end());
+    return;
+  }
+  std::vector<FlatLevel>* dst = &out;
+  std::vector<FlatLevel>* src = &tmp;
+  while (runs.size() > 1) {
+    std::size_t total = 0;
+    for (const auto& r : runs) {
+      total += r.size();
+    }
+    dst->clear();
+    dst->reserve(total);
+    bounds.clear();
+    for (std::size_t k = 0; k < runs.size(); k += 2) {
+      if (k + 1 < runs.size()) {
+        override_merge<Before>(runs[k], runs[k + 1], *dst);
+      } else {
+        dst->insert(dst->end(), runs[k].begin(), runs[k].end());
+      }
+      bounds.push_back(dst->size());
+    }
+    runs.clear();
+    std::size_t begin = 0;
+    for (const std::size_t end : bounds) {
+      runs.emplace_back(dst->data() + begin, end - begin);
+      begin = end;
+    }
+    std::swap(dst, src);
+  }
+  // The last round wrote into *src (after the swap).
+  if (src != &out) {
+    out.swap(*src);
+  }
+}
+
+template <typename Before>
+void collapse_side(std::span<const BookUpdate> updates, Side side, std::vector<FlatLevel>& out) {
+  struct Op {
+    std::int64_t price = 0;
+    std::int64_t size = 0;
+    std::uint32_t order = 0;
+  };
+  std::vector<Op> ops;
+  for (std::size_t k = 0; k < updates.size(); ++k) {
+    if (updates[k].side == side) {
+      ops.push_back(Op{.price = updates[k].price,
+                       .size = std::max<std::int64_t>(0, updates[k].size),
+                       .order = static_cast<std::uint32_t>(k)});
+    }
+  }
+  const Before before;
+  std::ranges::sort(ops, [&](const Op& a, const Op& b) {
+    return before(a.price, b.price) || (a.price == b.price && a.order < b.order);
+  });
+  out.clear();
+  for (std::size_t k = 0; k < ops.size(); ++k) {
+    if (k + 1 < ops.size() && ops[k + 1].price == ops[k].price) {
+      continue;  // a later op at this price wins
+    }
+    out.push_back(FlatLevel{.price = ops[k].price, .size = ops[k].size});
+  }
+}
+
 }  // namespace
+
+void collapse(std::span<const BookUpdate> updates, BookDiff& out) {
+  collapse_side<std::less<>>(updates, Side::kBid, out.bids);
+  collapse_side<std::greater<>>(updates, Side::kAsk, out.asks);
+}
+
+void FlatBook::apply_diffs(std::span<const BookDiff> diffs) {
+  auto& ops = diff_ops_;
+  combine<std::less<>>(
+      diffs, [](const BookDiff& d) -> const std::vector<FlatLevel>& { return d.bids; }, ops,
+      diff_tmp_, diff_bounds_);
+  if (!ops.empty()) {
+    apply_unique_ops<std::less<>>(bids_, ops, merged_);
+    bids_.swap(merged_);
+  }
+  combine<std::greater<>>(
+      diffs, [](const BookDiff& d) -> const std::vector<FlatLevel>& { return d.asks; }, ops,
+      diff_tmp_, diff_bounds_);
+  if (!ops.empty()) {
+    apply_unique_ops<std::greater<>>(asks_, ops, merged_);
+    asks_.swap(merged_);
+  }
+}
 
 void FlatBook::apply_events(std::span<const BookUpdate> updates) {
   // Only the last clearing event matters: everything before it is wiped.
