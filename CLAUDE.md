@@ -28,7 +28,9 @@ custom compressed columnar format, and reconstructs exact book state at any hist
 - libs/tv-core      shared types (BookEvent, Side, Price/Size as fixed-point integers), codec
 - libs/tv-book      order book state, checksum verification, sequence tracking
 - apps/tv-recorder  websocket ingestion, normalization, segment writer
-- libs/tv-format    columnar encoder/decoder (later phase)
+- libs/tv-format    columnar .tvc format: codecs, writer/reader, book_at reconstruction
+- apps/tv-col       convert, verify, scan, export and inspect .tvc files
+- eval/             make eval: Parquet+zstd and DuckDB comparison (uv script)
 - bindings/python   pybind11 bindings (later phase)
 - apps/tv-mcp       MCP server (later phase)
 - infra/            Terraform for Oracle Cloud (OCI)
