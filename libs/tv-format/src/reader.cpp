@@ -184,7 +184,7 @@ std::expected<void, FormatError> Reader::read_chunk(std::size_t group, Chunk chu
   return impl_->load(group, chunk, out);
 }
 
-std::expected<void, FormatError> Reader::read_columns(std::size_t group, std::uint8_t mask,
+std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigned mask,
                                                       GroupColumns& out) {
   Impl& r = *impl_;
   if (group >= r.footer.groups.size()) {
@@ -193,15 +193,12 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, std::ui
   const std::size_t rows = r.footer.groups[group].rows;
   out.rows = rows;
   // Price and size may be encoded by side, and seq needs the changed bits.
-  constexpr unsigned kNeedsMeta = 0U | cols::kPrice | cols::kSize | cols::kSeq;
-  unsigned m = mask;
-  if ((m & kNeedsMeta) != 0) {
-    m |= cols::kMeta;
+  if ((mask & (cols::kPrice | cols::kSize | cols::kSeq)) != 0) {
+    mask |= cols::kMeta;
   }
-  if ((m & cols::kExchangeTs) != 0) {
-    m |= cols::kRecvTs;
+  if ((mask & cols::kExchangeTs) != 0) {
+    mask |= cols::kRecvTs;
   }
-  mask = static_cast<std::uint8_t>(m);
   if ((mask & cols::kMeta) != 0) {
     if (auto e = r.load(group, Chunk::kMeta, out.meta); !e) {
       return e;
