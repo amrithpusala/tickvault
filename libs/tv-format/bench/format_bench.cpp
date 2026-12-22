@@ -85,7 +85,7 @@ void book_at(benchmark::State& state, const fs::path& p, bool cold, std::size_t 
   tv::fmt::FlatBook book;
   std::vector<double> ns;
   std::size_t levels = 0;
-  std::size_t keyframe_path = 0;
+  std::size_t diffs = 0;
   for (auto _ : state) {
     const std::int64_t t = pick(rng);
     const auto start = Clock::now();
@@ -93,22 +93,23 @@ void book_at(benchmark::State& state, const fs::path& p, bool cold, std::size_t 
       auto r = tv::fmt::Reader::open(p);
       tv::fmt::Reconstructor once(*r);
       const auto info = once.book_at(t, book, depth);
-      keyframe_path += info && info->keyframe_path ? 1U : 0U;
+      diffs += info ? info->diffs_applied : 0;
     } else {
       const auto info = rec.book_at(t, book, depth);
-      keyframe_path += info && info->keyframe_path ? 1U : 0U;
+      diffs += info ? info->diffs_applied : 0;
     }
     ns.push_back(std::chrono::duration<double, std::nano>(Clock::now() - start).count());
     levels += book.bid_count() + book.ask_count();
   }
   report_percentiles(state, ns);
-  state.counters["keyframe_path"] =
-      static_cast<double>(keyframe_path) / static_cast<double>(std::max<std::size_t>(1, ns.size()));
+  state.counters["avg_diffs"] =
+      static_cast<double>(diffs) / static_cast<double>(std::max<std::size_t>(1, ns.size()));
   state.counters["avg_levels"] =
       static_cast<double>(levels) / static_cast<double>(std::max<std::size_t>(1, ns.size()));
 }
 
-// The three steps of book_at timed separately, to see where its latency goes.
+// The steps of book_at timed separately, to see where its latency goes: decoding the keyframe,
+// decoding the diffs since, merging them into it, decoding the group's columns, replaying.
 void book_at_breakdown(benchmark::State& state, const fs::path& p) {
   auto reader = tv::fmt::Reader::open(p);
   if (!reader || reader->groups().empty()) {
@@ -120,15 +121,32 @@ void book_at_breakdown(benchmark::State& state, const fs::path& p) {
   std::uniform_int_distribution<std::int64_t> pick(groups.front().start_key, groups.back().end_key);
   tv::fmt::FlatBook book;
   tv::fmt::GroupColumns cols;
-  std::vector<double> snap_ns;
+  std::vector<double> key_ns;
+  std::vector<double> diff_ns;
+  std::vector<double> merge_ns;
+  std::vector<tv::fmt::BookDiff> diffs;
+  tv::fmt::BookDiff unused_diff;
+  tv::fmt::FlatBook unused_book;
+  std::size_t diff_levels = 0;
   std::vector<double> cols_ns;
   std::vector<double> replay_ns;
   for (auto _ : state) {
     const std::int64_t t = pick(rng);
     const auto it = std::ranges::upper_bound(groups, t, {}, &tv::fmt::GroupInfo::start_key);
     const auto g = static_cast<std::size_t>(std::distance(groups.begin(), it) - 1);
+    const std::size_t k = groups[g].keyframe;
     const auto t0 = Clock::now();
-    benchmark::DoNotOptimize(reader->read_snapshot(g, book));
+    benchmark::DoNotOptimize(reader->read_snapshot(k, book, unused_diff));
+    const auto ta = Clock::now();
+    diffs.resize(g - k);
+    for (std::size_t h = k + 1; h <= g; ++h) {
+      benchmark::DoNotOptimize(reader->read_snapshot(h, unused_book, diffs[h - k - 1]));
+    }
+    const auto tb = Clock::now();
+    for (const auto& d : diffs) {
+      diff_levels += d.size();
+    }
+    book.apply_diffs(diffs);
     const auto t1 = Clock::now();
     benchmark::DoNotOptimize(reader->read_columns(
         g, tv::fmt::cols::kRecvTs | tv::fmt::cols::kPrice | tv::fmt::cols::kSize, cols));
@@ -137,7 +155,9 @@ void book_at_breakdown(benchmark::State& state, const fs::path& p) {
       book.apply_event(cols.side(i), cols.price[i], cols.size[i], cols.flags(i));
     }
     const auto t3 = Clock::now();
-    snap_ns.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count());
+    key_ns.push_back(std::chrono::duration<double, std::nano>(ta - t0).count());
+    diff_ns.push_back(std::chrono::duration<double, std::nano>(tb - ta).count());
+    merge_ns.push_back(std::chrono::duration<double, std::nano>(t1 - tb).count());
     cols_ns.push_back(std::chrono::duration<double, std::nano>(t2 - t1).count());
     replay_ns.push_back(std::chrono::duration<double, std::nano>(t3 - t2).count());
   }
@@ -146,7 +166,11 @@ void book_at_breakdown(benchmark::State& state, const fs::path& p) {
     state.counters[std::string(name) + "_p50_us"] = v[v.size() / 2] / 1e3;
     state.counters[std::string(name) + "_p99_us"] = v[v.size() * 99 / 100] / 1e3;
   };
-  stat("snapshot", snap_ns);
+  state.counters["avg_diff_levels"] = static_cast<double>(diff_levels) /
+                                      static_cast<double>(std::max<std::size_t>(1, key_ns.size()));
+  stat("keyframe", key_ns);
+  stat("diffs", diff_ns);
+  stat("merge", merge_ns);
   stat("columns", cols_ns);
   stat("replay", replay_ns);
 }

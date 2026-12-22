@@ -64,6 +64,9 @@ struct Reader::Impl {
   std::vector<std::uint8_t> stored;
   std::vector<std::uint8_t> raw;
   std::vector<std::uint8_t> keys;
+  std::vector<BookDiff> diffs;
+  BookDiff diff_scratch;
+  FlatBook full_scratch;
 
   explicit Impl(int f) : fd(f) {}
   Impl(const Impl&) = delete;
@@ -244,16 +247,45 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigne
   return {};
 }
 
-std::expected<SnapshotInfo, FormatError> Reader::read_snapshot(std::size_t group, FlatBook& out) {
+std::expected<SnapshotKind, FormatError> Reader::read_snapshot(std::size_t group, FlatBook& full,
+                                                               BookDiff& diff) {
   Impl& r = *impl_;
   if (auto e = r.load(group, Chunk::kSnapshot, r.raw); !e) {
     return std::unexpected(e.error());
   }
-  auto info = detail::decode_snapshot(r.raw, out);
-  if (!info) {
-    return column_error(info.error(), Chunk::kSnapshot);
+  auto kind = detail::decode_snapshot(r.raw, full, diff);
+  if (!kind) {
+    return column_error(kind.error(), Chunk::kSnapshot);
   }
-  return *info;
+  return *kind;
+}
+
+std::expected<void, FormatError> Reader::book_before(std::size_t group, FlatBook& out) {
+  Impl& r = *impl_;
+  if (group >= r.footer.groups.size()) {
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
+  }
+  const std::size_t k = r.footer.groups[group].keyframe;
+  const auto key = read_snapshot(k, out, r.diff_scratch);
+  if (!key) {
+    return std::unexpected(key.error());
+  }
+  if (*key != SnapshotKind::kFull) {
+    return std::unexpected(FormatError{.kind = FormatError::Kind::kCorrupt, .what = "keyframe"});
+  }
+  r.diffs.resize(group - k);
+  for (std::size_t h = k + 1; h <= group; ++h) {
+    const auto kind = read_snapshot(h, r.full_scratch, r.diffs[h - k - 1]);
+    if (!kind) {
+      return std::unexpected(kind.error());
+    }
+    if (*kind != SnapshotKind::kDiff) {
+      // A full snapshot after the named keyframe contradicts the footer.
+      return std::unexpected(FormatError{.kind = FormatError::Kind::kCorrupt, .what = "keyframe"});
+    }
+  }
+  out.apply_diffs(r.diffs);
+  return {};
 }
 
 std::expected<void, FormatError> Reader::read_events(std::size_t group,

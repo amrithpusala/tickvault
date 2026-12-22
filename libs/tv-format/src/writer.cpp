@@ -126,6 +126,9 @@ struct Writer::Impl {
   bool have_keyframe = false;
   std::size_t keyframe = 0;
   std::uint64_t keyframe_row = 0;
+  BookDiff pending_diff;  // net change of the last written group
+  bool diff_valid = false;
+  std::vector<std::uint8_t> diff_raw;
   std::int64_t running_max = std::numeric_limits<std::int64_t>::min();
 
   // The group being built.
@@ -228,15 +231,28 @@ struct Writer::Impl {
   void start_group() {
     group = GroupInfo{};
     group.first_row = footer.events;
-    snapshot.clear();
-    // A full snapshot when the last keyframe is too far back; otherwise only the top levels,
-    // which is still complete (a keyframe) when the book is no deeper than that.
+    // A diff from the previous group when there is one and it is smaller than the full book;
+    // a full snapshot (a keyframe) otherwise, and every keyframe_rows rows.
     const std::size_t index = footer.groups.size();
-    const bool due = !have_keyframe || group.first_row - keyframe_row >= options.keyframe_rows;
-    if (detail::encode_snapshot(book, due ? 0 : options.snapshot_depth, snapshot)) {
+    snapshot.clear();
+    detail::encode_full_snapshot(book, snapshot);
+    bool full =
+        !have_keyframe || !diff_valid || group.first_row - keyframe_row >= options.keyframe_rows;
+    if (!full) {
+      diff_raw.clear();
+      detail::encode_diff_snapshot(pending_diff, diff_raw);
+      full = diff_raw.size() >= snapshot.size();
+      if (!full) {
+        snapshot.swap(diff_raw);
+      }
+    }
+    if (full) {
       have_keyframe = true;
       keyframe = index;
       keyframe_row = group.first_row;
+      ++stats.full_snapshots;
+    } else {
+      ++stats.diff_snapshots;
     }
     group.keyframe = keyframe;
     prev_seq = SeqNone{};
@@ -276,6 +292,14 @@ struct Writer::Impl {
     if (auto r = put_bytes_chunk(Chunk::kSnapshot, snapshot); !r) {
       return r;
     }
+    // The next group's diff is this group's net change, unless a snapshot message reset the
+    // book (then the next group stores it in full).
+    diff_valid = std::ranges::none_of(updates, [](const BookUpdate& u) {
+      return (u.flags & flags::kSnapshot) != 0 && (u.flags & flags::kBatchStart) != 0;
+    });
+    if (diff_valid) {
+      collapse(updates, pending_diff);
+    }
     book.apply_events(updates);
     updates.clear();
     group.rows = static_cast<std::uint32_t>(meta.size());
@@ -312,7 +336,6 @@ std::expected<Writer, FormatError> Writer::create(const std::filesystem::path& p
   }
   auto impl = std::make_unique<Impl>(fd, path, std::move(tmp), options);
   impl->options.rows_per_group = std::max<std::uint32_t>(1, options.rows_per_group);
-  impl->options.snapshot_depth = std::max<std::uint32_t>(1, options.snapshot_depth);
   impl->footer.exchange = exchange;
   impl->footer.symbol = symbol;
   if (auto r = impl->write_all(detail::kHeaderMagic); !r) {

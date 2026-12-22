@@ -57,7 +57,7 @@ std::expected<std::vector<BookEvent>, FormatError> read_all(Reader& r) {
     if (auto e = r.read_events(g, out); !e) {
       return std::unexpected(e.error());
     }
-    if (auto e = r.read_snapshot(g, snap); !e) {
+    if (auto e = r.book_before(g, snap); !e) {
       return std::unexpected(e.error());
     }
   }
@@ -70,7 +70,6 @@ void check_round_trip(const std::vector<BookEvent>& events, Exchange ex) {
   WriterOptions opts;
   opts.rows_per_group = *rc::gen::inRange<std::uint32_t>(1, 64);
   opts.adaptive = *rc::gen::arbitrary<bool>();
-  opts.snapshot_depth = *rc::gen::inRange<std::uint32_t>(1, 12);
   opts.keyframe_rows = *rc::gen::inRange<std::uint32_t>(1, 200);
   write_file(path, ex, events, opts);
 
@@ -92,26 +91,18 @@ void check_round_trip(const std::vector<BookEvent>& events, Exchange ex) {
     RC_ASSERT(info.first_row == next);
     RC_ASSERT(info.start_key >= prev_end);
     prev_end = info.end_key;
+    // The book before every group is the replayed book, built from its keyframe and diffs.
     tv::fmt::FlatBook snap;
-    const auto si = r->read_snapshot(g, snap);
-    RC_ASSERT(si.has_value());
-    // A complete snapshot is the replayed book; an incomplete side is its best levels.
-    tv::fmt::FlatBook want = replay;
-    if (!si->bids_complete || !si->asks_complete) {
-      want.truncate(opts.snapshot_depth);
-      if (si->bids_complete) {
-        want.mutable_bids() = replay.mutable_bids();
-      }
-      if (si->asks_complete) {
-        want.mutable_asks() = replay.mutable_asks();
-      }
-    }
-    RC_ASSERT(snap == want);
-    // The keyframe is at or before this group and has a complete snapshot.
+    RC_ASSERT(r->book_before(g, snap).has_value());
+    RC_ASSERT(snap == replay);
+    // The keyframe is at or before this group, stores a full book, and is not too far back;
+    // every group after it stores a diff.
     RC_ASSERT(info.keyframe <= g);
-    tv::fmt::FlatBook key;
-    const auto ki = r->read_snapshot(info.keyframe, key);
-    RC_ASSERT(ki.has_value() && ki->complete());
+    tv::fmt::FlatBook full;
+    tv::fmt::BookDiff diff;
+    const auto kind = r->read_snapshot(g, full, diff);
+    RC_ASSERT(kind.has_value());
+    RC_ASSERT((*kind == tv::fmt::SnapshotKind::kFull) == (info.keyframe == g));
     RC_ASSERT(info.keyframe == g ||
               info.first_row - r->groups()[info.keyframe].first_row < opts.keyframe_rows);
     for (std::size_t i = 0; i < info.rows; ++i, ++next) {

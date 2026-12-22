@@ -1,12 +1,12 @@
 // tv-col: convert recorded event segments to the columnar format and check the result.
 //
-//   tv-col convert [--rows N] [--level L] [--fixed] --out DIR INPUT...
+//   tv-col convert [--rows N] [--keyframe-rows N] [--level L] [--fixed] --out DIR INPUT...
 //       .seg / .seg.zst (files or directories) -> DIR/<exchange>/<symbol>/<date>/<HH>.tvc.
 //       Every file is read back and compared event by event; any difference fails the run.
 //   tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] FILE.tvc...
 //       Replays each file: Kraken CRC32 after every message, OKX seqId/prevSeqId links,
-//       every row group snapshot, and book_at() at N random times (at full depth and at
-//       depths 10 and 100) against the replay.
+//       the book before every row group (keyframe + diffs), and book_at() at N random times (at
+//       full depth and at depths 10 and 100) against the replay.
 //   tv-col scan [--repeat N] FILE.tvc T0 T1
 //       count, sum(size), min(price), max(price) of events with T0 <= recv_ts <= T1, timed.
 //   tv-col export-flat INPUT OUT.bin
@@ -108,12 +108,16 @@ Args parse_args(std::span<char*> argv, const std::vector<std::string>& valued) {
 int cmd_convert(const Args& a) {
   const auto out_dir = a.get("--out");
   if (!out_dir || a.pos.empty()) {
-    err("usage: tv-col convert [--rows N] [--level L] [--fixed] --out DIR INPUT...\n");
+    err("usage: tv-col convert [--rows N] [--keyframe-rows N] [--level L] [--fixed] --out DIR "
+        "INPUT...\n");
     return 2;
   }
   tv::fmt::WriterOptions opts;
   if (const auto v = a.get("--rows")) {
     opts.rows_per_group = static_cast<std::uint32_t>(std::stoul(*v));
+  }
+  if (const auto v = a.get("--keyframe-rows")) {
+    opts.keyframe_rows = static_cast<std::uint32_t>(std::stoul(*v));
   }
   if (const auto v = a.get("--level")) {
     opts.zstd_level = std::stoi(*v);
@@ -183,7 +187,8 @@ int cmd_convert(const Args& a) {
     total_out += st.file_bytes;
     total_events += st.events;
     out("ok   " + dst.string() + "  events=" + std::to_string(st.events) + " groups=" +
-        std::to_string(st.groups) + " in_bytes=" + std::to_string(loaded->source_bytes) +
+        std::to_string(st.groups) + " full_snapshots=" + std::to_string(st.full_snapshots) +
+        " in_bytes=" + std::to_string(loaded->source_bytes) +
         " out_bytes=" + std::to_string(st.file_bytes) + " bytes_per_event=" +
         fixed2(static_cast<double>(st.file_bytes) / static_cast<double>(st.events)) +
         " seconds=" + fixed2(enc_s) + (loaded->torn ? " (source had a torn tail)" : "") + "\n");
@@ -237,21 +242,6 @@ struct VerifyCounts {
   std::uint64_t probes_bad = 0;
   [[nodiscard]] bool failed() const { return crc_bad + links_bad + snapshots_bad + probes_bad > 0; }
 };
-
-// A snapshot equals the replayed book on its complete sides and the replayed book's best levels
-// on an incomplete one.
-bool snapshot_matches(const tv::fmt::FlatBook& snap, const tv::fmt::SnapshotInfo& info,
-                      const tv::fmt::FlatBook& book) {
-  const auto side_ok = [](std::span<const tv::fmt::FlatLevel> s,
-                          std::span<const tv::fmt::FlatLevel> b, bool complete) {
-    if (complete) {
-      return std::ranges::equal(s, b);
-    }
-    return !s.empty() && s.size() <= b.size() && std::ranges::equal(s, b.last(s.size()));
-  };
-  return side_ok(snap.bids_worst_first(), book.bids_worst_first(), info.bids_complete) &&
-         side_ok(snap.asks_worst_first(), book.asks_worst_first(), info.asks_complete);
-}
 
 // book_at(t) at full depth and at the depths the bench reports, against the replayed book.
 void check_probe(tv::fmt::Reconstructor& rec, std::int64_t t, const tv::fmt::FlatBook& book,
@@ -313,7 +303,7 @@ std::string verify_file(const fs::path& p,
     const tv::BookEvent& ev = events[i];
     if (group < groups.size() && groups[group].first_row == i) {
       tv::fmt::FlatBook snap;
-      if (const auto e = r->read_snapshot(group, snap); e && snapshot_matches(snap, *e, book)) {
+      if (const auto e = r->book_before(group, snap); e && snap == book) {
         ++c.snapshots_ok;
       } else {
         ++c.snapshots_bad;
@@ -573,8 +563,8 @@ int main(int argc, char** argv) {
       return 2;
     }
     const std::string cmd = args[1];
-    const Args a = parse_args(args.subspan(2), {"--out", "--rows", "--level", "--kraken-precision",
-                                                "--probes", "--repeat"});
+    const Args a = parse_args(args.subspan(2), {"--out", "--rows", "--keyframe-rows", "--level",
+                                                "--kraken-precision", "--probes", "--repeat"});
     if (cmd == "convert") {
       return cmd_convert(a);
     }
