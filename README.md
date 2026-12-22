@@ -61,65 +61,91 @@ A 30-minute live run with all 6 feeds:
 - `tv-inspect` reports all 12 segments intact.
 - In the 60 s smoke run, RSS was 76 MB.
 
-## Columnar format (Phase 3)
+## Columnar format (Phases 3 and 3b)
 
-`libs/tv-format` stores one feed per `.tvc` file. The file is split into row groups, and each group holds seven zstd chunks: meta, recv_ts, exchange_ts, price, size, seq and a book snapshot. Each integer chunk picks its smallest encoding when written: delta, delta-of-delta, delta against the previous price on the same side, or relative to recv_ts, each scaled by the chunk's GCD. A CRC32C covers every chunk and the footer. The layout is specified in `libs/tv-format/include/tv/format/file.hpp`.
+`libs/tv-format` stores one feed per `.tvc` file, split into row groups of about 4096 events. Each group holds seven zstd chunks: meta, recv_ts, exchange_ts, price, size, seq and a book snapshot.
+
+- **Integer encodings:** each integer chunk picks its smallest transform when written: delta, delta-of-delta, delta against the previous price on the same side, or relative to recv_ts. Each is scaled by the chunk's GCD.
+- **Stream body:** the values are stored as one length nibble per value plus the value bytes, which decodes without a branch per byte.
+- **Checksums:** a CRC32C covers every chunk and the footer.
+
+The layout is specified in `libs/tv-format/include/tv/format/file.hpp` and `column.hpp`.
 
 ```sh
 tv-col convert --out tvc data/events        # .seg / .seg.zst -> .tvc, read back and compared
+tv-col convert --keyframe-rows 262144 ...   # archive layout: smaller, slower full-depth book_at
 tv-col verify --kraken-precision BTC/USD=1:8 --kraken-precision ETH/USD=2:8 tvc
 tv-col info tvc                             # bytes per chunk, encodings chosen
+tv-col scan --threads 0 FILE T0 T1          # time-range aggregate on every CPU
 make bench DATA=<data dir>                  # book_at latency, decode/encode throughput
 make eval DATA=<data dir>                   # vs Parquet+zstd and DuckDB (eval/README.md)
 ```
 
-`book_at(t, depth)` returns the exact book at any time `t`. It loads the snapshot of the row group holding `t` and replays that group's events, at most 4096. A snapshot keeps the best 512 levels per side, and the whole side when it's shallower, so Kraken and OKX books are always complete. Coinbase books run 18k-37k levels. Every 65,536 rows a keyframe stores the full book. A depth-limited query keeps only the levels at or above the snapshot's worst stored price, which are provably exact. When too few are left, or for a full Coinbase book, it falls back to keyframe plus replay (`reconstruct.hpp`).
+`book_at(t, depth)` returns the exact book at any time `t` (`reconstruct.hpp`).
 
-### Results (30-minute recording, 6 feeds, 3,185,578 events; Apple M-series laptop, 2026-12-22)
+- **Snapshots:** each group stores either the full book before it (a keyframe) or a diff: the levels the previous group changed, with their new sizes.
+- **Query:** `book_at` takes the group holding `t`, merges its keyframe and the diffs since in one pass, then replays the group's events up to `t`.
+- **When the writer stores a full book:** when the diff wouldn't be smaller (Kraken's and OKX's shallow books), after a snapshot message, and every `keyframe_rows` rows. The default is 65,536.
 
-Integrity, from the columnar files: 681,444 Kraken CRC32 checks with 0 failures, 34,406 OKX seq links with 0 breaks, every snapshot equal to the replayed book, and 5,400 `book_at` probes matching a full replay.
+Scans decode row groups on several threads (`scan.hpp`).
 
-**Size**, in bytes per event (zstd 3 for every compressed format):
+### Results (30-minute recording, 6 feeds, 3,185,578 events; Apple M-series laptop, 10 CPUs, 2026-12-22)
 
-| | row `.seg` | `.seg.zst` (9) | Parquet default | Parquet tuned | TickVault | TickVault archive¹ | TickVault without snapshots² |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| all feeds | 58.78 | 13.37 | 7.69 | 9.61 | **6.02** | 5.22 | 4.71 |
-| coinbase/BTC-USD | 53.00 | 11.61 | **5.80** | 8.50 | 7.29 | 6.17 | 3.87 |
-| kraken/BTC-USD | 57.00 | 16.48 | 10.61 | 12.12 | **6.45** | 6.05 | 6.23 |
-| okx/BTC-USDT | 70.00 | 11.13 | 4.94 | 6.89 | **3.86** | 3.00 | 3.20 |
+**Integrity**, from the columnar files: 681,444 Kraken CRC32 checks with 0 failures and 34,406 OKX seq links with 0 breaks. The book before every group equals the replayed book, and every random `book_at` probe matches a full replay.
 
-¹ 65,536-row groups, so every group is a keyframe: smaller, but `book_at` is slower.
-² Events only, the like-for-like comparison with Parquet, which stores no reconstruction index.
+**Size**, in bytes per event, with zstd 3 for every compressed format:
 
-TickVault is 22% smaller than Parquet over all feeds and 2.2x smaller than the `.seg.zst` files retention keeps today. **It is larger than Parquet on Coinbase BTC-USD** (7.29 vs 5.80 bytes per event). The events alone take 3.87, 33% less than Parquet. The 37k-level keyframe snapshots add the rest. Coinbase ETH-USD is a tie (5.95 vs 5.96). Delta-of-delta never won a timestamp chunk: events within one message share a timestamp, so plain delta is mostly zeros.
+| | `.seg.zst` (9) | Parquet default | Parquet tuned | TickVault | TickVault archive¹ | TickVault without snapshots² |
+|---|---:|---:|---:|---:|---:|---:|
+| all feeds | 13.37 | 7.69 | 9.61 | **5.99** | **5.49** | 4.88 |
+| coinbase/BTC-USD | 11.61 | 5.80 | 8.50 | 7.10 | **5.35** | 4.07 |
+| coinbase/ETH-USD | 11.23 | 5.96 | 7.90 | 5.61 | **4.86** | 3.98 |
+| kraken/BTC-USD | 16.48 | 10.61 | 12.12 | **6.63** | 6.63 | 6.40 |
+| okx/BTC-USDT | 11.13 | 4.94 | 6.89 | **3.85** | 3.84 | 3.41 |
 
-**`book_at` p99** in µs. Random times, one open reader, page cache warm. p50 is 150-220 µs wherever the group's own snapshot is enough.
+¹ A full book every 262,144 rows instead of 65,536.
+² Events only. Parquet stores no reconstruction index.
 
-| feed | full depth | top 100 | top 10 |
-|---|---:|---:|---:|
-| coinbase/BTC-USD | **5,434** (keyframe path 94%) | 788 | 782 |
-| coinbase/ETH-USD | **4,584** (keyframe path 94%) | 517 | 579 |
-| kraken/BTC-USD | 896 | 1,351³ | 615 |
-| kraken/ETH-USD | 495 | 462 | 340 |
-| okx/BTC-USDT | 375 | 248 | 334 |
-| okx/ETH-USDT | 513 | 343 | 412 |
+**`book_at` p99** in µs, at full depth / top 100 / top 10. Each figure is the median of four runs; the range across runs is in brackets.
 
-³ Kraken's top 100 runs exactly the same code as its full depth. The previous run measured 0.25 ms; this one is laptop noise and still needs confirming on the VM.
+| feed | default layout | archive layout, full depth (1 run) |
+|---|---|---:|
+| coinbase/BTC-USD | 959 [896-1,344] / 951 / 924 | 2,256 |
+| coinbase/ETH-USD | 633 [586-635] / 585 / 694 | 1,023 |
+| kraken/BTC-USD | 360 [351-591] / 222 / 226 | 228 |
+| kraken/ETH-USD | 304 [284-1,083] / 249 / 254 | 242 |
+| okx/BTC-USDT | 380 [363-660] / 446 / 383 | 961 |
+| okx/ETH-USDT | 336 [326-349] / 352 / 338 | 789 |
 
-**The goal of under 1 ms p99 is met for every Kraken and OKX query and for Coinbase up to top 100. It is not met for full-depth Coinbase books**, which take 4.6-5.4 ms. Ways to close it:
-- Keep decoded keyframes in memory (an LRU in `Reconstructor`). A long-lived query server pays the keyframe cost once.
-- Store keyframes more often. The keyframe snapshots are why Coinbase is larger than Parquet, so this trades directly against size.
+**Time-range scan**: `count, sum(size), min/max(price)` over a recv_ts range. Each number is the median of 20 runs, and every result matches DuckDB on the Parquet files exactly. The ratios compare against the faster of the two Parquet layouts.
 
-**Time-range scan** (`count, sum(size), min/max(price)` over a recv_ts range), median of 20 runs:
+| range | TickVault, 1 thread | vs DuckDB, 1 thread | TickVault, 10 threads | vs DuckDB, 10 threads |
+|---|---:|---|---:|---|
+| 1 minute | 0.16-0.34 ms | TickVault 3.4-5.5x faster | 0.12-0.25 ms | TickVault 5.2-11x faster |
+| 10 minutes | 1.3-3.2 ms | TickVault 1.15-1.9x faster | 0.35-1.0 ms | TickVault 1.8-4.5x faster |
+| whole file | 4.1-11.2 ms | **DuckDB faster on 5 of 6 feeds, by 1.0-1.5x**; TickVault 1.1-1.2x faster on Coinbase BTC | 0.81-2.1 ms | TickVault 1.2-2.5x faster |
 
-| range | TickVault, 1 thread | best DuckDB, 1 thread | best DuckDB, 10 threads |
-|---|---|---|---|
-| 1 minute | 0.2-0.4 ms | 2.4-3.9x slower | 2.6-5.1x slower |
-| 10 minutes | 1.8-4.1 ms | about even (0.93-1.29x TickVault's time) | **1.3-1.9x faster** |
-| whole file (30 min) | 5.7-13.4 ms | **1.6-2.0x faster** | **3.8-6.7x faster** |
+Ranges cover both eval runs (`runs/<time>/eval/results.md`). Decoding every column runs at 48-76M events/s.
 
-TickVault wins short ranges because its 4096-row groups prune tightly and it decodes only the four columns the query reads. **DuckDB wins long scans**: it decodes about 2x faster per row on one thread and parallelizes. Profiling shows half of TickVault's scan time in LEB128 varint decoding, which mispredicts branches on variable-length sizes. An unchecked fast path for the varint loop made no measurable difference and was reverted. What would close the gap:
-- Switch the int chunks to bit-packed blocks: fixed width per block of 128 values, as in Parquet's DELTA_BINARY_PACKED or FastPFor. They decode branch-free and vectorize.
-- Decode row groups on several threads.
+### Phase 3 → 3b
 
-Full tables are in `runs/<time>/eval/results.md`.
+| | Phase 3 | Phase 3b |
+|---|---|---|
+| Size, all feeds (bytes per event) | 6.02 | 5.99 (archive: 5.49) |
+| Size, Coinbase BTC-USD vs Parquet's 5.80 | 7.29 | 7.10 (archive: **5.35**) |
+| `book_at` p99, full-depth Coinbase BTC | 4.6-5.4 ms | 0.90-1.34 ms |
+| Whole-file scan, 1 thread | DuckDB 1.6-2.0x faster | DuckDB up to 1.5x faster on 5 of 6 feeds (one tie); TickVault wins Coinbase BTC |
+| Whole-file scan, 10 threads | DuckDB 3.8-6.7x faster | TickVault 1.2-2.5x faster |
+| Encoding | 4.5-7.2M events/s | 3.4-5.7M events/s |
+
+**What still misses:**
+- **Size and latency at once on Coinbase BTC.** The default layout keeps full-depth `book_at` near 1 ms, but Coinbase BTC is 22% larger than Parquet. The archive layout is 8% smaller than Parquet, but its full-depth p99 is 2.3 ms. Between the two, latency grows with the number of diffs a query merges. Decoding the keyframe and the diffs in parallel would bring the archive layout's latency down. So would checkpoint diffs against the keyframe every few groups, which would cap how many diffs a query merges.
+- **Coinbase BTC p99 in the default layout** exceeded 1 ms in 1 of 4 runs (1.34 ms). Its p50 is 0.65 ms.
+- **Single-thread whole-file scans.** DuckDB is still faster on 5 of 6 feeds, by up to 1.5x. Integer decoding isn't the bottleneck any more. A profile of the slowest feed shows:
+  - zstd decompression: about 49%
+  - the serial delta-by-side prefix sums: 15%
+  - the per-row aggregation loop: 14%
+  - stream decoding: 14%
+
+  Lighter compression on the hot columns would help, as would separate per-side price and size columns that allow SIMD prefix sums, and a vectorized filter and aggregate.
+- **Encoding is about 25% slower.** The writer encodes every group's full book just to compare its size with the diff. Estimating the size from level counts first would avoid most of that work.
