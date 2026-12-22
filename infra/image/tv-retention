@@ -1,0 +1,142 @@
+#!/bin/bash
+# tv-retention: daily disk retention for TickVault (systemd timer, 00:30 UTC).
+#
+#   1. Compress every sealed hourly events segment (<HH>.seg -> <HH>.seg.zst).
+#   2. Delete raw day directories older than TV_RAW_DAYS (default 30).
+#   3. Delete events day directories older than TV_EVENTS_DAYS (default 7).
+#
+# Nothing is deleted unless tv-inspect verified it in this run:
+#   - an events .seg is removed only after tv-inspect passes on it and its .zst decompresses
+#     byte-identical to it;
+#   - an expired .seg is inspected directly, an expired .seg.zst is decompressed and inspected.
+# A file that fails is kept, counted in tickvault_retention_failed_files and logged as FAIL; its
+# day directory stays. The exit status is 1 if anything failed.
+#
+# Layout: $TV_DATA_DIR/{raw,events}/<exchange>/<symbol>/<YYYY-MM-DD>/<HH>.seg (UTC).
+set -uo pipefail
+
+data=${TV_DATA_DIR:-/var/lib/tickvault/data}
+tmp_root=${TV_TMP_DIR:-/var/lib/tickvault/tmp}   # same volume as the data, never the boot disk
+textfile=${TV_TEXTFILE_DIR:-/textfile}
+raw_days=${TV_RAW_DAYS:-30}
+events_days=${TV_EVENTS_DAYS:-7}
+zstd_level=${TV_EVENTS_ZSTD_LEVEL:-9}
+inspect=${TV_INSPECT:-tv-inspect}
+now=${TV_NOW:-$(date -u +%s)}   # override for tests
+
+day_of() { date -u -d "@$1" +%F 2>/dev/null || date -u -r "$1" +%F; }
+hour_of() { date -u -d "@$1" +%H 2>/dev/null || date -u -r "$1" +%H; }
+
+current_key="$(day_of "$now")T$(hour_of "$now")"
+raw_cutoff=$(day_of $((now - raw_days * 86400)))       # keep dates >= cutoff
+events_cutoff=$(day_of $((now - events_days * 86400)))
+
+failed=0 compressed=0 deleted_files=0 deleted_bytes=0 saved_bytes=0
+log() { echo "tv-retention: $*"; }
+fail() { log "FAIL $*"; failed=$((failed + 1)); }
+size_of() { wc -c <"$1" | tr -d ' '; }
+
+mkdir -p "$tmp_root"
+work=$(mktemp -d "$tmp_root/retention.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# Verify one segment file with tv-inspect, decompressing .seg.zst first.
+verify() {
+  local f=$1 target=$1
+  if [[ $f == *.seg.zst ]]; then
+    target="$work/check.seg"
+    if ! zstd -q -d -f "$f" -o "$target"; then
+      rm -f "$target"
+      return 1
+    fi
+  fi
+  "$inspect" "$target" >/dev/null
+  local rc=$?
+  [[ $target != "$f" ]] && rm -f "$target"
+  return $rc
+}
+
+# ---- 1. compress sealed events segments ----
+while IFS= read -r -d '' f; do
+  day=$(basename "$(dirname "$f")")
+  hour=$(basename "$f" .seg)
+  [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $hour =~ ^[0-9]{2}$ ]] || continue
+  [[ "${day}T${hour}" < "$current_key" ]] || continue   # still being written
+  if [[ -e "$f.zst" ]]; then
+    fail "$f: $f.zst already exists, leaving both for a human"
+    continue
+  fi
+  if ! "$inspect" "$f" >/dev/null; then
+    fail "$f: tv-inspect"
+    continue
+  fi
+  part="$f.zst.part"
+  if ! zstd -q -f -"$zstd_level" -T0 "$f" -o "$part" ||
+    ! zstd -q -d -c "$part" | cmp -s - "$f"; then
+    rm -f "$part"
+    fail "$f: compressed copy did not round-trip"
+    continue
+  fi
+  sync "$part" 2>/dev/null || sync
+  mv "$part" "$f.zst"
+  before=$(size_of "$f") after=$(size_of "$f.zst")
+  rm -f "$f"
+  compressed=$((compressed + 1))
+  saved_bytes=$((saved_bytes + before - after))
+done < <(find "$data/events" -type f -name '*.seg' -print0 2>/dev/null | sort -z)
+
+# ---- 2 and 3. expire old day directories ----
+expire() { # stream cutoff
+  local stream=$1 cutoff=$2 dir day ok f
+  while IFS= read -r -d '' dir; do
+    day=$(basename "$dir")
+    [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $day < $cutoff ]] || continue
+    ok=1
+    while IFS= read -r -d '' f; do
+      if verify "$f"; then
+        deleted_bytes=$((deleted_bytes + $(size_of "$f")))
+        rm -f "$f"
+        deleted_files=$((deleted_files + 1))
+      else
+        fail "$f: tv-inspect (expired $stream, kept)"
+        ok=0
+      fi
+    done < <(find "$dir" -type f \( -name '*.seg' -o -name '*.seg.zst' \) -print0 | sort -z)
+    if [[ $ok == 1 ]]; then
+      # Only empty directories go; anything unexpected left inside keeps its directory.
+      find "$dir" -depth -type d -empty -delete
+      [[ -d $dir ]] && log "kept $dir: holds files that are not segments"
+    fi
+  done < <(find "$data/$stream" -mindepth 3 -maxdepth 3 -type d -print0 2>/dev/null | sort -z)
+}
+expire raw "$raw_cutoff"
+expire events "$events_cutoff"
+
+log "compressed=$compressed saved_bytes=$saved_bytes deleted_files=$deleted_files" \
+  "deleted_bytes=$deleted_bytes failed=$failed raw_cutoff=$raw_cutoff events_cutoff=$events_cutoff"
+
+# ---- metrics (node_exporter textfile collector) ----
+if [[ -d $textfile ]]; then
+  prom="$textfile/tickvault_retention.prom"
+  last_ok=$(sed -n 's/^tickvault_retention_last_success_timestamp_seconds //p' "$prom" 2>/dev/null)
+  [[ $failed == 0 ]] && last_ok=$now
+  out=$(mktemp "$prom.XXXXXX")
+  {
+    echo "# TYPE tickvault_retention_last_run_timestamp_seconds gauge"
+    echo "tickvault_retention_last_run_timestamp_seconds $now"
+    if [[ -n $last_ok ]]; then
+      echo "# TYPE tickvault_retention_last_success_timestamp_seconds gauge"
+      echo "tickvault_retention_last_success_timestamp_seconds $last_ok"
+    fi
+    echo "# TYPE tickvault_retention_failed_files gauge"
+    echo "tickvault_retention_failed_files $failed"
+    echo "# TYPE tickvault_retention_compressed_files gauge"
+    echo "tickvault_retention_compressed_files $compressed"
+    echo "# TYPE tickvault_retention_deleted_bytes gauge"
+    echo "tickvault_retention_deleted_bytes $deleted_bytes"
+  } >"$out"
+  chmod 0644 "$out"
+  mv "$out" "$prom"
+fi
+
+[[ $failed == 0 ]]
