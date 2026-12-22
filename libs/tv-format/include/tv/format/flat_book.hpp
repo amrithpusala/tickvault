@@ -16,6 +16,14 @@
 
 namespace tv::fmt {
 
+// One update for FlatBook::apply_events: an event's book fields.
+struct BookUpdate {
+  std::int64_t price = 0;
+  std::int64_t size = 0;
+  Side side = Side::kBid;
+  std::uint8_t flags = 0;
+};
+
 struct FlatLevel {
   std::int64_t price = 0;
   std::int64_t size = 0;
@@ -41,6 +49,16 @@ class FlatBook {
     apply(side, price, size);
   }
 
+  // Apply `updates` in order, exactly as apply_event() on each would, but as one sort and one
+  // merge: O(n log n + book) however the updates are ordered. apply() costs O(book) per insert
+  // far from the top, which is quadratic for a 37k-level Coinbase snapshot sent best first.
+  void apply_events(std::span<const BookUpdate> updates);
+
+  // Keep only the best `depth` levels of each side.
+  void truncate(std::size_t depth) noexcept;
+  // Remove levels strictly worse than `price` on one side (lower bids, higher asks).
+  void drop_worse_than(Side side, std::int64_t price) noexcept;
+
   // Levels worst to best: bids ascending by price, asks descending.
   [[nodiscard]] std::span<const FlatLevel> bids_worst_first() const noexcept { return bids_; }
   [[nodiscard]] std::span<const FlatLevel> asks_worst_first() const noexcept { return asks_; }
@@ -65,11 +83,22 @@ class FlatBook {
 
   [[nodiscard]] OrderBook to_order_book() const;
 
-  friend bool operator==(const FlatBook&, const FlatBook&) = default;
+  // Same levels on both sides (scratch space is not compared).
+  friend bool operator==(const FlatBook& a, const FlatBook& b) noexcept {
+    return a.bids_ == b.bids_ && a.asks_ == b.asks_;
+  }
 
  private:
   std::vector<FlatLevel> bids_;  // ascending price: best bid last
   std::vector<FlatLevel> asks_;  // descending price: best ask last
+  // Scratch for apply_events, kept to avoid reallocating per call.
+  struct Pending {
+    std::int64_t price = 0;
+    std::int64_t size = 0;
+    std::uint32_t order = 0;
+  };
+  std::vector<Pending> pending_;
+  std::vector<FlatLevel> merged_;
 };
 
 }  // namespace tv::fmt
