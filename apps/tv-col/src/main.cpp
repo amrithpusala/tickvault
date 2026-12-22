@@ -5,7 +5,8 @@
 //       Every file is read back and compared event by event; any difference fails the run.
 //   tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] FILE.tvc...
 //       Replays each file: Kraken CRC32 after every message, OKX seqId/prevSeqId links,
-//       every row group snapshot, and book_at() at N random times against the replay.
+//       every row group snapshot, and book_at() at N random times (at full depth and at
+//       depths 10 and 100) against the replay.
 //   tv-col scan [--repeat N] FILE.tvc T0 T1
 //       count, sum(size), min(price), max(price) of events with T0 <= recv_ts <= T1, timed.
 //   tv-col export-flat INPUT OUT.bin
@@ -237,6 +238,37 @@ struct VerifyCounts {
   [[nodiscard]] bool failed() const { return crc_bad + links_bad + snapshots_bad + probes_bad > 0; }
 };
 
+// A snapshot equals the replayed book on its complete sides and the replayed book's best levels
+// on an incomplete one.
+bool snapshot_matches(const tv::fmt::FlatBook& snap, const tv::fmt::SnapshotInfo& info,
+                      const tv::fmt::FlatBook& book) {
+  const auto side_ok = [](std::span<const tv::fmt::FlatLevel> s,
+                          std::span<const tv::fmt::FlatLevel> b, bool complete) {
+    if (complete) {
+      return std::ranges::equal(s, b);
+    }
+    return !s.empty() && s.size() <= b.size() && std::ranges::equal(s, b.last(s.size()));
+  };
+  return side_ok(snap.bids_worst_first(), book.bids_worst_first(), info.bids_complete) &&
+         side_ok(snap.asks_worst_first(), book.asks_worst_first(), info.asks_complete);
+}
+
+// book_at(t) at full depth and at the depths the bench reports, against the replayed book.
+void check_probe(tv::fmt::Reconstructor& rec, std::int64_t t, const tv::fmt::FlatBook& book,
+                 tv::fmt::FlatBook& got, VerifyCounts& c) {
+  for (const std::size_t depth : {std::size_t{0}, std::size_t{10}, std::size_t{100}}) {
+    tv::fmt::FlatBook want = book;
+    if (depth > 0) {
+      want.truncate(depth);
+    }
+    if (const auto e = rec.book_at(t, got, depth); e && got == want) {
+      ++c.probes_ok;
+    } else {
+      ++c.probes_bad;
+    }
+  }
+}
+
 std::string verify_file(const fs::path& p,
                         const std::map<std::string, Precision, std::less<>>& precisions,
                         std::size_t probes, VerifyCounts& c) {
@@ -281,7 +313,7 @@ std::string verify_file(const fs::path& p,
     const tv::BookEvent& ev = events[i];
     if (group < groups.size() && groups[group].first_row == i) {
       tv::fmt::FlatBook snap;
-      if (const auto e = r->read_snapshot(group, snap); e && snap == book) {
+      if (const auto e = r->read_snapshot(group, snap); e && snapshot_matches(snap, *e, book)) {
         ++c.snapshots_ok;
       } else {
         ++c.snapshots_bad;
@@ -290,11 +322,7 @@ std::string verify_file(const fs::path& p,
     }
     running = std::max(running, ev.recv_ts_ns);
     for (; next_probe < ts.size() && running > ts[next_probe]; ++next_probe) {
-      if (const auto e = rec.book_at(ts[next_probe], got); e && got == book) {
-        ++c.probes_ok;
-      } else {
-        ++c.probes_bad;
-      }
+      check_probe(rec, ts[next_probe], book, got, c);
     }
     if ((ev.flags & tv::flags::kBatchStart) != 0) {
       if (const auto* l = std::get_if<tv::SeqLinked>(&ev.seq)) {
@@ -316,11 +344,7 @@ std::string verify_file(const fs::path& p,
     }
   }
   for (; next_probe < ts.size(); ++next_probe) {
-    if (const auto e = rec.book_at(ts[next_probe], got); e && got == book) {
-      ++c.probes_ok;
-    } else {
-      ++c.probes_bad;
-    }
+    check_probe(rec, ts[next_probe], book, got, c);
   }
   return {};
 }

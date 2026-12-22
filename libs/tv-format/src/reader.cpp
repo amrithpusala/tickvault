@@ -243,15 +243,16 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigne
   return {};
 }
 
-std::expected<void, FormatError> Reader::read_snapshot(std::size_t group, FlatBook& out) {
+std::expected<SnapshotInfo, FormatError> Reader::read_snapshot(std::size_t group, FlatBook& out) {
   Impl& r = *impl_;
   if (auto e = r.load(group, Chunk::kSnapshot, r.raw); !e) {
-    return e;
+    return std::unexpected(e.error());
   }
-  if (auto e = detail::decode_snapshot(r.raw, out); !e) {
-    return column_error(e.error(), Chunk::kSnapshot);
+  auto info = detail::decode_snapshot(r.raw, out);
+  if (!info) {
+    return column_error(info.error(), Chunk::kSnapshot);
   }
-  return {};
+  return *info;
 }
 
 std::expected<void, FormatError> Reader::read_events(std::size_t group,

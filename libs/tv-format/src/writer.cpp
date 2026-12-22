@@ -123,6 +123,9 @@ struct Writer::Impl {
 
   // Book after every event appended so far; snapshotted when a group starts.
   FlatBook book;
+  bool have_keyframe = false;
+  std::size_t keyframe = 0;
+  std::uint64_t keyframe_row = 0;
   std::int64_t running_max = std::numeric_limits<std::int64_t>::min();
 
   // The group being built.
@@ -135,6 +138,7 @@ struct Writer::Impl {
   std::vector<std::int64_t> price;
   std::vector<std::int64_t> size;
   std::vector<std::uint8_t> seq;
+  std::vector<BookUpdate> updates;  // applied to `book` when the group is written
   Seq prev_seq = SeqNone{};
   std::uint64_t last_counter = 0;
   std::int64_t last_cur = 0;
@@ -225,7 +229,16 @@ struct Writer::Impl {
     group = GroupInfo{};
     group.first_row = footer.events;
     snapshot.clear();
-    detail::encode_snapshot(book, snapshot);
+    // A full snapshot when the last keyframe is too far back; otherwise only the top levels,
+    // which is still complete (a keyframe) when the book is no deeper than that.
+    const std::size_t index = footer.groups.size();
+    const bool due = !have_keyframe || group.first_row - keyframe_row >= options.keyframe_rows;
+    if (detail::encode_snapshot(book, due ? 0 : options.snapshot_depth, snapshot)) {
+      have_keyframe = true;
+      keyframe = index;
+      keyframe_row = group.first_row;
+    }
+    group.keyframe = keyframe;
     prev_seq = SeqNone{};
     last_counter = 0;
     last_cur = 0;
@@ -259,6 +272,8 @@ struct Writer::Impl {
     if (auto r = put_bytes_chunk(Chunk::kSnapshot, snapshot); !r) {
       return r;
     }
+    book.apply_events(updates);
+    updates.clear();
     group.rows = static_cast<std::uint32_t>(meta.size());
     footer.groups.push_back(group);
     footer.events += meta.size();
@@ -293,6 +308,7 @@ std::expected<Writer, FormatError> Writer::create(const std::filesystem::path& p
   }
   auto impl = std::make_unique<Impl>(fd, path, std::move(tmp), options);
   impl->options.rows_per_group = std::max<std::uint32_t>(1, options.rows_per_group);
+  impl->options.snapshot_depth = std::max<std::uint32_t>(1, options.snapshot_depth);
   impl->footer.exchange = exchange;
   impl->footer.symbol = symbol;
   if (auto r = impl->write_all(detail::kHeaderMagic); !r) {
@@ -335,7 +351,8 @@ std::expected<void, FormatError> Writer::append(const BookEvent& ev) {
   w.exchange_ts.push_back(ev.exchange_ts_ns);
   w.price.push_back(ev.price.raw);
   w.size.push_back(ev.size.raw);
-  w.book.apply_event(ev.side, ev.price.raw, ev.size.raw, ev.flags);
+  w.updates.push_back(
+      BookUpdate{.price = ev.price.raw, .size = ev.size.raw, .side = ev.side, .flags = ev.flags});
   ++w.stats.events;
 
   const std::size_t rows = w.meta.size();

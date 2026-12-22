@@ -5,8 +5,8 @@
 //   chunks : zstd frames, located by the footer; each covers one column of one row group
 //   footer : u8 version | u8 exchange | u8 symbol_len | symbol | varint events | varint groups
 //            per group: varint rows | svarint min_ts | svarint max_ts | svarint start_key
-//                       | svarint end_key | 7 x (varint offset | varint stored_len
-//                       | varint raw_len | u32 crc32c(stored bytes))
+//                       | svarint end_key | varint keyframe_back | 7 x (varint offset
+//                       | varint stored_len | varint raw_len | u32 crc32c(stored bytes))
 //   trailer: u32 footer_len | u32 crc32c(footer) | magic "TVCOLEND"
 //
 // A row group holds `rows` consecutive events as seven chunks:
@@ -19,9 +19,15 @@
 //   seq         payload for events whose seq differs from the previous event's, by tag:
 //               checksum u32 | counter svarint(n - last n) | linked svarint(prev - last cur),
 //               svarint(cur - prev). "Previous" restarts at SeqNone in every group.
-//   snapshot    the book before the group's first event: varint bids | varint asks
-//               | varint price_len | int column of prices | int column of sizes, each side
-//               worst level to best (the FlatBook order).
+//   snapshot    the book before the group's first event: u8 complete (bit 0 bids, bit 1 asks)
+//               | varint bids | varint asks | varint price_len | int column of prices
+//               | int column of sizes, each side worst level to best (the FlatBook order).
+//               An incomplete side holds only its best snapshot_depth levels.
+//
+// Keyframes: a group whose snapshot is complete on both sides is a keyframe. Every other group
+// names its most recent keyframe (keyframe_back groups earlier). A full-depth book is the
+// keyframe's snapshot plus every event since; a depth-limited one usually needs only the
+// group's own top-of-book snapshot (reconstruct.hpp).
 // Each int chunk picks its encoding when written (smallest after zstd), so the format records
 // what it chose and readers need no configuration.
 //
@@ -87,7 +93,15 @@ struct GroupInfo {
   std::int64_t max_ts = 0;
   std::int64_t start_key = 0;  // running max of recv_ts at the first event
   std::int64_t end_key = 0;    // running max of recv_ts at the last event
+  std::size_t keyframe = 0;    // latest group at or before this one with a complete snapshot
   std::array<ChunkRef, kChunkCount> chunks{};
+};
+
+// Which sides of a decoded snapshot hold every level (rather than only the best few).
+struct SnapshotInfo {
+  bool bids_complete = true;
+  bool asks_complete = true;
+  [[nodiscard]] bool complete() const noexcept { return bids_complete && asks_complete; }
 };
 
 struct FormatError {
@@ -111,8 +125,15 @@ struct FormatError {
 
 struct WriterOptions {
   // Target events per row group. A group closes at the first message end after reaching
-  // this, or at twice this without one.
-  std::uint32_t rows_per_group = 65'536;
+  // this, or at twice this without one. Smaller groups make book_at faster (less to decode
+  // and replay) and the file larger (more snapshots, smaller zstd frames).
+  std::uint32_t rows_per_group = 4'096;
+  // Levels per side kept in a non-keyframe snapshot. A side with no more levels than this is
+  // stored complete, so a book this shallow makes every group a keyframe.
+  std::uint32_t snapshot_depth = 512;
+  // Rows between keyframes when the book is deeper than snapshot_depth: bounds full-depth
+  // book_at at one keyframe plus this many events.
+  std::uint32_t keyframe_rows = 65'536;
   int zstd_level = 3;
   // Try each candidate encoding per int chunk and keep the smallest. Off: first candidate.
   bool adaptive = true;
@@ -209,8 +230,8 @@ class Reader {
   // Decode the columns in `mask` (cols::*) of one group.
   std::expected<void, FormatError> read_columns(std::size_t group, unsigned mask,
                                                 GroupColumns& out);
-  // The book before the group's first event.
-  std::expected<void, FormatError> read_snapshot(std::size_t group, FlatBook& out);
+  // The book before the group's first event (only its best levels on an incomplete side).
+  std::expected<SnapshotInfo, FormatError> read_snapshot(std::size_t group, FlatBook& out);
   // Append the group's events to `out`.
   std::expected<void, FormatError> read_events(std::size_t group, std::vector<BookEvent>& out);
   // The raw (decompressed, still encoded) bytes of one chunk, for tools and tests.
