@@ -10,7 +10,7 @@
 //   tv-col scan [--repeat N] FILE.tvc T0 T1
 //       count, sum(size), min(price), max(price) of events with T0 <= recv_ts <= T1, timed.
 //   tv-col export-flat INPUT OUT.bin
-//       Fixed 56-byte rows for the Python baseline (see eval/README.md).
+//       Fixed 56-byte rows for the Python baseline (layout: FLAT in eval/eval.py).
 //   tv-col info FILE.tvc...
 //       Bytes per chunk kind and the encoding each int chunk chose.
 //
