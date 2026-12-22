@@ -76,6 +76,48 @@ RC_GTEST_PROP(FlatBook, ApplyEventsEqualsSequentialApply, ()) {
   RC_ASSERT(batch == seq);
 }
 
+// Collapsing runs of events into diffs and applying the diffs together equals applying every
+// event in turn, from any starting book.
+RC_GTEST_PROP(FlatBook, DiffsEqualSequentialApply, ()) {
+  const auto start = *ops_gen();
+  FlatBook seq;
+  for (const Op& op : start) {
+    seq.apply_event(op.side, op.price, op.size, op.flags);
+  }
+  FlatBook via_diffs = seq;
+  const auto n_runs = *rc::gen::inRange<std::size_t>(0, 20);
+  std::vector<tv::fmt::BookDiff> diffs(n_runs);
+  for (auto& d : diffs) {
+    std::vector<tv::fmt::BookUpdate> updates;
+    for (const Op& op : *ops_gen()) {
+      // Diffs never contain a snapshot clear.
+      seq.apply_event(op.side, op.price, op.size, 0);
+      updates.push_back(
+          tv::fmt::BookUpdate{.price = op.price, .size = op.size, .side = op.side, .flags = 0});
+    }
+    tv::fmt::collapse(updates, d);
+  }
+  via_diffs.apply_diffs(diffs);
+  RC_ASSERT(via_diffs.valid());
+  RC_ASSERT(via_diffs == seq);
+  // Again on the same book (its scratch buffers now hold the first call's data), with diffs
+  // that touch at most one side.
+  std::vector<tv::fmt::BookDiff> more(*rc::gen::inRange<std::size_t>(0, 4));
+  const auto only = *rc::gen::element(tv::Side::kBid, tv::Side::kAsk);
+  for (auto& d : more) {
+    std::vector<tv::fmt::BookUpdate> updates;
+    for (const Op& op : *ops_gen()) {
+      seq.apply_event(only, op.price, op.size, 0);
+      updates.push_back(
+          tv::fmt::BookUpdate{.price = op.price, .size = op.size, .side = only, .flags = 0});
+    }
+    tv::fmt::collapse(updates, d);
+  }
+  via_diffs.apply_diffs(more);
+  RC_ASSERT(via_diffs.valid());
+  RC_ASSERT(via_diffs == seq);
+}
+
 TEST(FlatBook, BestLevelsAreAtIndexZero) {
   FlatBook b;
   b.apply(tv::Side::kBid, 100, 1);
