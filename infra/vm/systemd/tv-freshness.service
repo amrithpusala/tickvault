@@ -1,0 +1,7 @@
+[Unit]
+Description=Export newest TickVault segment mtime for node_exporter
+RequiresMountsFor=/var/lib/tickvault
+
+[Service]
+Type=oneshot
+ExecStart=/opt/tickvault/bin/tv-freshness

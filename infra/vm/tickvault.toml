@@ -1,0 +1,10 @@
+# Production config for the OCI VM. Feeds: the built-in six defaults.
+data_dir = "/var/lib/tickvault/data"
+metrics_listen = "127.0.0.1:9100"   # scraped by Prometheus on the same host; not exposed
+log_level = "info"
+
+[storage]
+flush_interval_ms = 1000
+sync_interval_ms = 5000
+max_queue_mb = 128
+zstd_level = 3

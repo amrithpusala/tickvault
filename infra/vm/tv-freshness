@@ -1,0 +1,19 @@
+#!/bin/bash
+# Writes the mtime of the newest segment file on disk as a Prometheus metric
+# (node_exporter textfile collector). This measures what actually reached the disk,
+# independent of the recorder's own counters.
+set -euo pipefail
+data=/var/lib/tickvault/data
+out=/var/lib/node_exporter/textfile/tickvault.prom
+newest=$(find "$data" -type f -name '*.seg' -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+tmp=$(mktemp "${out}.XXXX")
+{
+  echo '# HELP tickvault_last_data_write_timestamp_seconds mtime of the newest segment file.'
+  echo '# TYPE tickvault_last_data_write_timestamp_seconds gauge'
+  [ -n "$newest" ] && echo "tickvault_last_data_write_timestamp_seconds ${newest}"
+  echo '# HELP tickvault_data_volume_mounted 1 if the data volume is mounted.'
+  echo '# TYPE tickvault_data_volume_mounted gauge'
+  if mountpoint -q /var/lib/tickvault; then echo 'tickvault_data_volume_mounted 1'; else echo 'tickvault_data_volume_mounted 0'; fi
+} > "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$out"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TickVault retention daily at 00:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 00:30:00 UTC
+# If the VM was stopped at 00:30, run as soon as it is back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,26 @@
+[Unit]
+Description=TickVault L2 order book recorder (container)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# Never write to the boot disk if the data volume failed to mount.
+RequiresMountsFor=/var/lib/tickvault
+
+[Service]
+# TV_IMAGE, TV_UID, TV_GID: written by deploy.sh.
+EnvironmentFile=/etc/tickvault/image.env
+ExecStartPre=-/usr/bin/docker rm -f tv-recorder
+# Memory cap is the 1 GB budget from CLAUDE.md. --read-only: only the data dir is writable.
+ExecStart=/usr/bin/docker run --rm --name tv-recorder --network host \
+  --user ${TV_UID}:${TV_GID} --memory 1g --ulimit nofile=65536:65536 --read-only \
+  -v /etc/tickvault/tickvault.toml:/etc/tickvault/tickvault.toml:ro \
+  -v /var/lib/tickvault/data:/var/lib/tickvault/data \
+  ${TV_IMAGE}
+# docker stop sends SIGTERM: the recorder flushes, fsyncs and closes every segment.
+ExecStop=/usr/bin/docker stop -t 50 tv-recorder
+TimeoutStopSec=70
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

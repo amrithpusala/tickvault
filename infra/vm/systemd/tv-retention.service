@@ -1,0 +1,15 @@
+[Unit]
+Description=TickVault retention: compress sealed events, expire old raw/events (verified by tv-inspect)
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/var/lib/tickvault
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/tickvault/image.env
+# One CPU, so the recorder always keeps a core.
+ExecStart=/usr/bin/docker run --rm --name tv-retention --network none --cpus 1 \
+  --user ${TV_UID}:${TV_GID} \
+  -v /var/lib/tickvault:/var/lib/tickvault \
+  -v /var/lib/node_exporter/textfile:/textfile \
+  ${TV_IMAGE} tv-retention
