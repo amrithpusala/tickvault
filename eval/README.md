@@ -1,0 +1,46 @@
+# eval: TickVault columnar vs Parquet+zstd and DuckDB
+
+`make eval DATA=<recorder data dir>` runs `eval.py` with the locked dependencies
+(`eval.py.lock`: pyarrow, duckdb, numpy, zstandard) and writes `results.json` and
+`results.md` to `runs/<UTC time>/eval`. `make bench DATA=...` runs the C++ benchmarks
+(`libs/tv-format/bench`) and writes `runs/<UTC time>/bench.json`.
+
+## What it does
+
+1. Converts every events segment (`.seg`, or `.seg.zst` as tv-retention stores it) with
+   `tv-col convert`, in two layouts:
+   - **TickVault**: the defaults (4096-row groups, 512-level snapshots, a full keyframe every
+     65536 rows). This is the layout behind the `book_at` numbers.
+   - **TickVault archive**: `--rows 65536`, so every group is a keyframe.
+   `convert` reads every file back and fails on any difference from the source.
+2. Builds the baselines from the same events (`tv-col export-flat` gives fixed-width rows):
+   - **.seg.zst(9)**: the row segment compressed whole at zstd 9, as tv-retention stores it.
+   - **Parquet default**: pyarrow defaults (dictionary + RLE, 1Mi-row groups), zstd.
+   - **Parquet tuned**: DELTA_BINARY_PACKED for the int columns, dictionaries only for the small
+     columns, 64k-row groups with statistics.
+   Each Parquet file is read back and compared column by column with the source.
+   Both Parquet files hold every field TickVault stores (exchange and symbol as dictionary
+   columns, timestamps, side, price, size, flags, seq), so the comparison is lossless on both
+   sides. All compressed formats use the same zstd level (`--level`, default 3).
+3. Runs `tv-col verify` on the TickVault files: Kraken CRC32 after every message (with the
+   instrument precisions from `KRAKEN_PRECISION`), OKX seqId/prevSeqId links, every snapshot,
+   and `book_at` at 300 random times per file, at full depth and at top 10 and 100.
+4. Times one query on TickVault and on DuckDB over each Parquet file:
+
+   ```sql
+   SELECT count(*), sum(size), min(price), max(price)
+   FROM read_parquet(?) WHERE recv_ts BETWEEN ? AND ?
+   ```
+
+   over three ranges per feed (1 minute and 10 minutes starting a third of the way in, and the
+   whole file). `tv-col scan` runs the same filter and aggregates, opening the file for every
+   query as DuckDB does. The eval stops if any result differs. DuckDB runs single-threaded and
+   with its default thread count; TickVault is single-threaded. Each number is the median of
+   `--repeat` runs (default 20) after one warm-up, with the files in the page cache.
+
+## Reading the results
+
+- "TickVault w/o snapshots" is the file minus its snapshot chunks: the cost of the events
+  alone. Parquet stores no reconstruction index, so this is the like-for-like column.
+- Latency percentiles on a laptop jitter from run to run (the p99 of 5000 calls is the 50th
+  worst). Compare runs from the same machine, and look at p50 alongside p99.
