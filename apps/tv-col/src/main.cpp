@@ -8,7 +8,7 @@
 //       Replays each file: Kraken CRC32 after every message, OKX seqId/prevSeqId links,
 //       the book before every row group (keyframe + diffs), and book_at() at N random times (at
 //       full depth and at depths 10 and 100) against the replay.
-//   tv-col scan [--repeat N] FILE.tvc T0 T1
+//   tv-col scan [--repeat N] [--threads N] FILE.tvc T0 T1   (threads 0: one per CPU)
 //       count, sum(size), min(price), max(price) of events with T0 <= recv_ts <= T1, timed.
 //   tv-col export-flat INPUT OUT.bin
 //       Fixed 56-byte rows for the Python baseline (layout: FLAT in eval/eval.py).
@@ -27,6 +27,7 @@
 #include "tv/format/file.hpp"
 #include "tv/format/flat_book.hpp"
 #include "tv/format/reconstruct.hpp"
+#include "tv/format/scan.hpp"
 #include "tv/format/varint.hpp"
 
 #include <algorithm>
@@ -405,40 +406,55 @@ struct ScanResult {
   std::int64_t max_price = std::numeric_limits<std::int64_t>::min();
 };
 
-// One complete query, including opening the file, as DuckDB does per query.
+// One complete query, including opening the file, as DuckDB does per query. Groups the
+// footer can't prune are decoded on `threads` threads (0: one per hardware thread), each
+// aggregating its own share; the shares are combined at the end.
 std::expected<ScanResult, std::string> scan_once(const fs::path& p, std::int64_t t0,
-                                                 std::int64_t t1, tv::fmt::GroupColumns& cols) {
+                                                 std::int64_t t1, unsigned threads) {
   auto r = tv::fmt::Reader::open(p);
   if (!r) {
     return std::unexpected(r.error().message());
   }
-  ScanResult s;
+  std::vector<std::size_t> groups;
   for (std::size_t g = 0; g < r->groups().size(); ++g) {
     const auto& info = r->groups()[g];
-    if (info.max_ts < t0 || info.min_ts > t1) {
-      continue;  // pruned by the footer's min/max
+    if (info.max_ts >= t0 && info.min_ts <= t1) {
+      groups.push_back(g);  // not pruned by the footer's min/max
     }
-    if (auto e = r->read_columns(
-            g, tv::fmt::cols::kRecvTs | tv::fmt::cols::kPrice | tv::fmt::cols::kSize, cols);
-        !e) {
-      return std::unexpected(e.error().message());
-    }
-    const bool whole = info.min_ts >= t0 && info.max_ts <= t1;
-    for (std::size_t i = 0; i < cols.rows; ++i) {
-      if (whole || (cols.recv_ts[i] >= t0 && cols.recv_ts[i] <= t1)) {
-        ++s.count;
-        s.sum_size += cols.size[i];
-        s.min_price = std::min(s.min_price, cols.price[i]);
-        s.max_price = std::max(s.max_price, cols.price[i]);
-      }
-    }
+  }
+  std::vector<ScanResult> part(tv::fmt::scan_workers(groups.size(), threads));
+  const auto groups_info = r->groups();
+  const auto res = tv::fmt::for_each_group(
+      *r, groups, tv::fmt::cols::kRecvTs | tv::fmt::cols::kPrice | tv::fmt::cols::kSize, threads,
+      [&](unsigned worker, std::size_t g, const tv::fmt::GroupColumns& cols) {
+        ScanResult& s = part[worker];
+        const auto& info = groups_info[g];
+        const bool whole = info.min_ts >= t0 && info.max_ts <= t1;
+        for (std::size_t i = 0; i < cols.rows; ++i) {
+          if (whole || (cols.recv_ts[i] >= t0 && cols.recv_ts[i] <= t1)) {
+            ++s.count;
+            s.sum_size += cols.size[i];
+            s.min_price = std::min(s.min_price, cols.price[i]);
+            s.max_price = std::max(s.max_price, cols.price[i]);
+          }
+        }
+      });
+  if (!res) {
+    return std::unexpected(res.error().message());
+  }
+  ScanResult s;
+  for (const ScanResult& x : part) {
+    s.count += x.count;
+    s.sum_size += x.sum_size;
+    s.min_price = std::min(s.min_price, x.min_price);
+    s.max_price = std::max(s.max_price, x.max_price);
   }
   return s;
 }
 
 int cmd_scan(const Args& a) {
   if (a.pos.size() != 3) {
-    err("usage: tv-col scan [--repeat N] FILE.tvc T0 T1\n");
+    err("usage: tv-col scan [--repeat N] [--threads N] FILE.tvc T0 T1\n");
     return 2;
   }
   const fs::path p = a.pos[0];
@@ -446,12 +462,13 @@ int cmd_scan(const Args& a) {
   const std::int64_t t1 = std::stoll(a.pos[2]);
   const auto repeat_opt = a.get("--repeat");
   const std::size_t repeat = repeat_opt ? std::stoul(*repeat_opt) : 10;
-  tv::fmt::GroupColumns cols;
+  const auto threads_opt = a.get("--threads");
+  const auto threads = static_cast<unsigned>(threads_opt ? std::stoul(*threads_opt) : 1);
   std::vector<double> us;
   ScanResult res;
   for (std::size_t i = 0; i < std::max<std::size_t>(1, repeat); ++i) {
     const auto start = Clock::now();
-    auto s = scan_once(p, t0, t1, cols);
+    auto s = scan_once(p, t0, t1, threads);
     us.push_back(seconds_since(start) * 1e6);
     if (!s) {
       err(p.string() + ": " + s.error() + "\n");
@@ -581,7 +598,7 @@ int main(int argc, char** argv) {
     const std::string cmd = args[1];
     const Args a =
         parse_args(args.subspan(2), {"--out", "--rows", "--keyframe-rows", "--body", "--level",
-                                     "--kraken-precision", "--probes", "--repeat"});
+                                     "--kraken-precision", "--probes", "--repeat", "--threads"});
     if (cmd == "convert") {
       return cmd_convert(a);
     }

@@ -54,16 +54,21 @@ std::expected<void, FormatError> pread_all(int fd, std::uint64_t offset,
   return {};
 }
 
+// Buffers and a zstd context for decoding chunks: one per thread that decodes.
+struct DecodeScratch {
+  Decompressor decompressor;
+  std::vector<std::uint8_t> stored;
+  std::vector<std::uint8_t> raw;
+  std::vector<std::uint8_t> keys;
+};
+
 }  // namespace
 
 struct Reader::Impl {
   int fd = -1;
   std::uint64_t size = 0;
   detail::Footer footer;
-  Decompressor decompressor;
-  std::vector<std::uint8_t> stored;
-  std::vector<std::uint8_t> raw;
-  std::vector<std::uint8_t> keys;
+  DecodeScratch scratch;  // for the Reader's own (single-threaded) calls
   std::vector<BookDiff> diffs;
   BookDiff diff_scratch;
   FlatBook full_scratch;
@@ -79,36 +84,42 @@ struct Reader::Impl {
     }
   }
 
-  std::expected<void, FormatError> load(std::size_t group, Chunk c,
-                                        std::vector<std::uint8_t>& out) {
+  // Read, check and decompress one chunk. Const: safe from several threads at once, each
+  // with its own scratch (pread doesn't move the file offset).
+  std::expected<void, FormatError> load(DecodeScratch& sc, std::size_t group, Chunk c,
+                                        std::vector<std::uint8_t>& out) const {
     if (group >= footer.groups.size()) {
       return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
     }
     const ChunkRef& ref = footer.groups[group].chunks[static_cast<std::size_t>(c)];
-    stored.resize(ref.stored_len);
-    if (auto r = pread_all(fd, ref.offset, stored); !r) {
+    sc.stored.resize(ref.stored_len);
+    if (auto r = pread_all(fd, ref.offset, sc.stored); !r) {
       return r;
     }
-    if (crc32c::Crc32c(stored.data(), stored.size()) != ref.crc) {
+    if (crc32c::Crc32c(sc.stored.data(), sc.stored.size()) != ref.crc) {
       return std::unexpected(
           FormatError{.kind = FormatError::Kind::kChecksum, .what = to_string(c)});
     }
-    if (auto r = decompressor.decompress(stored, ref.raw_len, out); !r) {
+    if (auto r = sc.decompressor.decompress(sc.stored, ref.raw_len, out); !r) {
       return column_error(r.error(), c);
     }
     return {};
   }
 
-  std::expected<void, FormatError> ints(std::size_t group, Chunk c, const IntContext& ctx,
-                                        std::vector<std::int64_t>& out) {
-    if (auto r = load(group, c, raw); !r) {
+  std::expected<void, FormatError> ints(DecodeScratch& sc, std::size_t group, Chunk c,
+                                        const IntContext& ctx,
+                                        std::vector<std::int64_t>& out) const {
+    if (auto r = load(sc, group, c, sc.raw); !r) {
       return r;
     }
-    if (auto r = decode_ints(raw, footer.groups[group].rows, ctx, out); !r) {
+    if (auto r = decode_ints(sc.raw, footer.groups[group].rows, ctx, out); !r) {
       return column_error(r.error(), c);
     }
     return {};
   }
+
+  std::expected<void, FormatError> read_columns(DecodeScratch& sc, std::size_t group, unsigned mask,
+                                                GroupColumns& out) const;
 };
 
 Reader::Reader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -184,12 +195,13 @@ std::span<const GroupInfo> Reader::groups() const noexcept {
 
 std::expected<void, FormatError> Reader::read_chunk(std::size_t group, Chunk chunk,
                                                     std::vector<std::uint8_t>& out) {
-  return impl_->load(group, chunk, out);
+  return impl_->load(impl_->scratch, group, chunk, out);
 }
 
-std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigned mask,
-                                                      GroupColumns& out) {
-  Impl& r = *impl_;
+std::expected<void, FormatError> Reader::Impl::read_columns(DecodeScratch& sc, std::size_t group,
+                                                            unsigned mask,
+                                                            GroupColumns& out) const {
+  const Impl& r = *this;
   if (group >= r.footer.groups.size()) {
     return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
   }
@@ -203,57 +215,83 @@ std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigne
     mask |= cols::kRecvTs;
   }
   if ((mask & cols::kMeta) != 0) {
-    if (auto e = r.load(group, Chunk::kMeta, out.meta); !e) {
+    if (auto e = r.load(sc, group, Chunk::kMeta, out.meta); !e) {
       return e;
     }
     if (out.meta.size() != rows) {
       return column_error(ColumnError::kSize, Chunk::kMeta);
     }
-    r.keys.resize(rows);
+    sc.keys.resize(rows);
     for (std::size_t i = 0; i < rows; ++i) {
-      r.keys[i] = static_cast<std::uint8_t>(out.meta[i] & meta::kSideBit);
+      sc.keys[i] = static_cast<std::uint8_t>(out.meta[i] & meta::kSideBit);
     }
   }
   if ((mask & cols::kRecvTs) != 0) {
-    if (auto e = r.ints(group, Chunk::kRecvTs, {}, out.recv_ts); !e) {
+    if (auto e = r.ints(sc, group, Chunk::kRecvTs, {}, out.recv_ts); !e) {
       return e;
     }
   }
   if ((mask & cols::kExchangeTs) != 0) {
-    if (auto e = r.ints(group, Chunk::kExchangeTs, {.keys = {}, .reference = out.recv_ts},
+    if (auto e = r.ints(sc, group, Chunk::kExchangeTs, {.keys = {}, .reference = out.recv_ts},
                         out.exchange_ts);
         !e) {
       return e;
     }
   }
   if ((mask & cols::kPrice) != 0) {
-    if (auto e = r.ints(group, Chunk::kPrice, {.keys = r.keys, .reference = {}}, out.price); !e) {
+    if (auto e = r.ints(sc, group, Chunk::kPrice, {.keys = sc.keys, .reference = {}}, out.price);
+        !e) {
       return e;
     }
   }
   if ((mask & cols::kSize) != 0) {
-    if (auto e = r.ints(group, Chunk::kSize, {.keys = r.keys, .reference = {}}, out.size); !e) {
+    if (auto e = r.ints(sc, group, Chunk::kSize, {.keys = sc.keys, .reference = {}}, out.size);
+        !e) {
       return e;
     }
   }
   if ((mask & cols::kSeq) != 0) {
-    if (auto e = r.load(group, Chunk::kSeq, r.raw); !e) {
+    if (auto e = r.load(sc, group, Chunk::kSeq, sc.raw); !e) {
       return e;
     }
-    if (auto e = detail::decode_seq(out.meta, r.raw, out.seq); !e) {
+    if (auto e = detail::decode_seq(out.meta, sc.raw, out.seq); !e) {
       return column_error(e.error(), Chunk::kSeq);
     }
   }
   return {};
 }
 
+std::expected<void, FormatError> Reader::read_columns(std::size_t group, unsigned mask,
+                                                      GroupColumns& out) {
+  return impl_->read_columns(impl_->scratch, group, mask, out);
+}
+
+GroupDecoder Reader::decoder() const {
+  return GroupDecoder(*impl_);
+}
+
+struct GroupDecoder::State {
+  DecodeScratch scratch;
+};
+
+GroupDecoder::GroupDecoder(const Reader::Impl& reader)
+    : reader_(&reader), state_(std::make_unique<State>()) {}
+GroupDecoder::GroupDecoder(GroupDecoder&&) noexcept = default;
+GroupDecoder& GroupDecoder::operator=(GroupDecoder&&) noexcept = default;
+GroupDecoder::~GroupDecoder() = default;
+
+std::expected<void, FormatError> GroupDecoder::read_columns(std::size_t group, unsigned mask,
+                                                            GroupColumns& out) {
+  return reader_->read_columns(state_->scratch, group, mask, out);
+}
+
 std::expected<SnapshotKind, FormatError> Reader::read_snapshot(std::size_t group, FlatBook& full,
                                                                BookDiff& diff) {
   Impl& r = *impl_;
-  if (auto e = r.load(group, Chunk::kSnapshot, r.raw); !e) {
+  if (auto e = r.load(r.scratch, group, Chunk::kSnapshot, r.scratch.raw); !e) {
     return std::unexpected(e.error());
   }
-  auto kind = detail::decode_snapshot(r.raw, full, diff);
+  auto kind = detail::decode_snapshot(r.scratch.raw, full, diff);
   if (!kind) {
     return column_error(kind.error(), Chunk::kSnapshot);
   }

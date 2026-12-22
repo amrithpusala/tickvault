@@ -218,6 +218,8 @@ struct GroupColumns {
   }
 };
 
+class GroupDecoder;
+
 class Reader {
  public:
   // Read and verify the footer. Chunks are read on demand.
@@ -249,11 +251,35 @@ class Reader {
   std::expected<void, FormatError> read_chunk(std::size_t group, Chunk chunk,
                                               std::vector<std::uint8_t>& out);
 
+  // A decoder with its own buffers, for decoding groups on another thread. Decoders may run
+  // concurrently with each other, but not with this Reader's own calls, and must not outlive it.
+  [[nodiscard]] GroupDecoder decoder() const;
+
   struct Impl;
 
  private:
   explicit Reader(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
+};
+
+class GroupDecoder {
+ public:
+  GroupDecoder(GroupDecoder&&) noexcept;
+  GroupDecoder& operator=(GroupDecoder&&) noexcept;
+  GroupDecoder(const GroupDecoder&) = delete;
+  GroupDecoder& operator=(const GroupDecoder&) = delete;
+  ~GroupDecoder();
+
+  // As Reader::read_columns.
+  std::expected<void, FormatError> read_columns(std::size_t group, unsigned mask,
+                                                GroupColumns& out);
+
+ private:
+  friend class Reader;
+  explicit GroupDecoder(const Reader::Impl& reader);
+  struct State;
+  const Reader::Impl* reader_;
+  std::unique_ptr<State> state_;
 };
 
 }  // namespace tv::fmt
