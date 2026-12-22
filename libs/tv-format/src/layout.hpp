@@ -36,9 +36,11 @@ std::expected<void, ColumnError> decode_seq(std::span<const std::uint8_t> meta_c
                                             std::span<const std::uint8_t> bytes,
                                             std::vector<Seq>& out);
 
-void encode_snapshot(const FlatBook& book, std::vector<std::uint8_t>& out);
-std::expected<void, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
-                                                 FlatBook& out);
+// Encode the book, keeping at most `depth` best levels per side (0: all). Returns whether
+// both sides were stored complete.
+bool encode_snapshot(const FlatBook& book, std::size_t depth, std::vector<std::uint8_t>& out);
+std::expected<SnapshotInfo, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
+                                                         FlatBook& out);
 
 struct Footer {
   Exchange exchange = Exchange::kKraken;

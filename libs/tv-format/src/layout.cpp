@@ -112,9 +112,17 @@ std::expected<void, ColumnError> decode_seq(std::span<const std::uint8_t> meta_c
   return {};
 }
 
-void encode_snapshot(const FlatBook& book, std::vector<std::uint8_t>& out) {
-  const auto bids = book.bids_worst_first();
-  const auto asks = book.asks_worst_first();
+bool encode_snapshot(const FlatBook& book, std::size_t depth, std::vector<std::uint8_t>& out) {
+  auto bids = book.bids_worst_first();
+  auto asks = book.asks_worst_first();
+  const bool bids_complete = depth == 0 || bids.size() <= depth;
+  const bool asks_complete = depth == 0 || asks.size() <= depth;
+  if (!bids_complete) {
+    bids = bids.last(depth);
+  }
+  if (!asks_complete) {
+    asks = asks.last(depth);
+  }
   std::vector<std::int64_t> prices;
   std::vector<std::int64_t> sizes;
   prices.reserve(bids.size() + asks.size());
@@ -127,16 +135,27 @@ void encode_snapshot(const FlatBook& book, std::vector<std::uint8_t>& out) {
   }
   std::vector<std::uint8_t> price_bytes;
   encode_ints(prices, IntEncoding::kDelta, false, {}, price_bytes);
+  out.push_back(static_cast<std::uint8_t>((bids_complete ? 1U : 0U) | (asks_complete ? 2U : 0U)));
   put_varint(out, bids.size());
   put_varint(out, asks.size());
   put_varint(out, price_bytes.size());
   out.insert(out.end(), price_bytes.begin(), price_bytes.end());
   encode_ints(sizes, IntEncoding::kPlain, false, {}, out);
+  return bids_complete && asks_complete;
 }
 
-std::expected<void, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
-                                                 FlatBook& out) {
+std::expected<SnapshotInfo, ColumnError> decode_snapshot(std::span<const std::uint8_t> bytes,
+                                                         FlatBook& out) {
   ByteReader r(bytes);
+  const auto complete = r.fixed<std::uint8_t>();
+  if (!complete) {
+    return std::unexpected(ColumnError::kTruncated);
+  }
+  if (*complete > 3U) {
+    return std::unexpected(ColumnError::kEncoding);
+  }
+  const SnapshotInfo info{.bids_complete = (*complete & 1U) != 0,
+                          .asks_complete = (*complete & 2U) != 0};
   const auto nb = r.varint();
   const auto na = nb ? r.varint() : nb;
   const auto plen = na ? r.varint() : na;
@@ -153,10 +172,10 @@ std::expected<void, ColumnError> decode_snapshot(std::span<const std::uint8_t> b
   std::vector<std::int64_t> prices;
   std::vector<std::int64_t> sizes;
   if (auto d = decode_ints(*price_bytes, n, {}, prices); !d) {
-    return d;
+    return std::unexpected(d.error());
   }
   if (auto d = decode_ints(*size_bytes, n, {}, sizes); !d) {
-    return d;
+    return std::unexpected(d.error());
   }
   auto& bids = out.mutable_bids();
   auto& asks = out.mutable_asks();
@@ -168,11 +187,13 @@ std::expected<void, ColumnError> decode_snapshot(std::span<const std::uint8_t> b
   for (std::size_t i = 0; i < *na; ++i) {
     asks[i] = FlatLevel{.price = prices[*nb + i], .size = sizes[*nb + i]};
   }
-  if (!out.valid()) {
+  // An incomplete side must be non-empty: its worst stored level is the exactness boundary.
+  if (!out.valid() || (!info.bids_complete && bids.empty()) ||
+      (!info.asks_complete && asks.empty())) {
     out.clear();
     return std::unexpected(ColumnError::kEncoding);
   }
-  return {};
+  return info;
 }
 
 void encode_footer(const Footer& f, std::vector<std::uint8_t>& out) {
@@ -183,12 +204,15 @@ void encode_footer(const Footer& f, std::vector<std::uint8_t>& out) {
   out.insert(out.end(), sym.begin(), sym.end());
   put_varint(out, f.events);
   put_varint(out, f.groups.size());
-  for (const GroupInfo& g : f.groups) {
+  for (std::size_t index = 0; index < f.groups.size(); ++index) {
+    const GroupInfo& g = f.groups[index];
+    const std::size_t back = index - g.keyframe;
     put_varint(out, g.rows);
     put_svarint(out, g.min_ts);
     put_svarint(out, g.max_ts);
     put_svarint(out, g.start_key);
     put_svarint(out, g.end_key);
+    put_varint(out, back);
     for (const ChunkRef& c : g.chunks) {
       put_varint(out, c.offset);
       put_varint(out, c.stored_len);
@@ -245,9 +269,15 @@ std::expected<Footer, FormatError> decode_footer(std::span<const std::uint8_t> b
     const auto max_ts = r.svarint();
     const auto start_key = r.svarint();
     const auto end_key = r.svarint();
-    if (!rows || !min_ts || !max_ts || !start_key || !end_key) {
+    const auto back = r.varint();
+    if (!rows || !min_ts || !max_ts || !start_key || !end_key || !back) {
       return corrupt("group");
     }
+    const auto index = static_cast<std::size_t>(&g - f.groups.data());
+    if (*back > index) {
+      return corrupt("keyframe");
+    }
+    g.keyframe = index - static_cast<std::size_t>(*back);
     if (*rows == 0 || *rows > std::numeric_limits<std::uint32_t>::max() || *min_ts > *max_ts ||
         *start_key > *end_key || *start_key < prev_end || *end_key < *max_ts) {
       return corrupt("group keys");
