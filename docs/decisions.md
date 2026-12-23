@@ -234,9 +234,13 @@ instead. It's a bridge of about 3.5 months, not a free home. Full steps are in
   OCI and Azure.
 - Network: an NSG with a single inbound rule, TCP 22 from `ssh_ingress_cidr`, on both the subnet
   and the NIC. Standard public IPs are closed unless an NSG allows traffic.
-- Not run: `terraform apply`. Only `terraform validate` (azurerm 5.16). The image URN, the
-  disk symlink path and budget support on this offer are checked during the deploy (doc steps 2
-  and 4).
+- Applied 2026-12-23 in `denmarkeast`. The Students subscription has an "Allowed resource
+  deployment regions" policy: only germanywestcentral, austriaeast, chilecentral, denmarkeast
+  and westus3, and `az vm list-skus` shows B1ms offered only in denmarkeast (the others list
+  only v2 B sizes). Azure's public price list has no B1ms price for denmarkeast, so the
+  ~$28/month estimate is unconfirmed (nearby regions list B1ms at $0.024/h, about $31/month
+  in total, 3.2 months). Confirmed on the VM: image `Canonical:ubuntu-24_04-lts:server`,
+  the disk at `/dev/disk/azure/data/by-lun/0`, and the Students offer accepted the budget.
 
 ## ROADMAP
 Remaining work, in order. Each item gets its own branch and PR, which merges once CI passes.
@@ -248,7 +252,7 @@ public, so they wait for the owner's go-ahead.
    on a quiet machine, but Coinbase BTC-USD can still pass 1 ms when the machine is busy.
    Further gains need a faster keyframe decode (zstd plus varint decode, about 45% of a
    37k-level query), which means a format change: see item 4.
-3. **`make soak`** (follow-up 1, 2026-12-21). Starts the recorder for DURATION, scrapes
+3. **`make soak`** (follow-up 1, 2026-12-21). Script and target are written (`infra/scripts/soak.sh`); what's left is the 30-min local run and its committed report. Starts the recorder for DURATION, scrapes
    `:9100/metrics` every 10 s into `runs/<ts>/metrics.csv`, then runs tv-inspect. It prints
    checksum checks and failures, gaps, resyncs and reconnects per feed, plus peak RSS against
    the 1 GB budget. Run once locally (30 min) and commit the report.
