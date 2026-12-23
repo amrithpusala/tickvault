@@ -187,7 +187,7 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
   exceptions stay generic.
 - Eval: claude -p with claude-sonnet-5-5 in both arms (cheaper on subscription quota than Opus;
   the question is the tools, not the model). Same prompt, 30 turns, 600 s. The baseline gets
-  Bash and a tv-col wrapper without `query`. Results: MCP 100/100, baseline 38/100 (34 without
+  Bash and a tv-col wrapper without `query`. Results: MCP 100/100, baseline 34/100 as reported (38 counting
   runs that read the repo outside the sandbox). After the pilot, the prompt says the run is
   unattended, because the baseline stopped to ask for permission that can't be given headless.
 - Open: the baseline sandbox doesn't stop filesystem reads (5 of 100 runs found the repo). A
