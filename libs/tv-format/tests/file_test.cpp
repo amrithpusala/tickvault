@@ -107,7 +107,7 @@ void check_round_trip(const std::vector<BookEvent>& events, Exchange ex) {
               info.first_row - r->groups()[info.keyframe].first_row < opts.keyframe_rows);
     // With a tail, the same call also replays the group's leading events (up to the first
     // snapshot message, which a tail must not hold) in one merge.
-    std::size_t m = *rc::gen::inRange<std::size_t>(0, info.rows + 1);
+    const std::size_t m = *rc::gen::inRange<std::size_t>(0, info.rows + 1);
     std::vector<tv::fmt::BookUpdate> tail;
     tv::fmt::FlatBook expected = replay;
     for (std::size_t i = 0; i < m; ++i) {
