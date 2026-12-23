@@ -1,5 +1,6 @@
-# Runtime image for the OCI VM. CI builds the binaries natively on ubuntu-24.04-arm (same
-# toolchain and vcpkg cache as the test jobs) and this only packages them, so no compiler here.
+# Runtime image for the VM (OCI arm64, Azure amd64). CI builds the binaries natively on
+# ubuntu-24.04-arm and ubuntu-24.04 (same toolchain and vcpkg
+# cache as the test jobs) and this only packages them, so no compiler here.
 # vcpkg's Linux triplets link dependencies statically; the binaries need only glibc/libstdc++.
 FROM ubuntu:24.04
 RUN apt-get update \
