@@ -170,11 +170,21 @@ jobs:
           path: build/fuzz/artifacts/
 
   image:
-    name: release image (aarch64)
-    # Only tested code from main becomes an image.
+    name: release image (${{ matrix.platform }})
+    # Only tested code from main becomes an image. Each architecture builds natively (aarch64
+    # for OCI A1, amd64 for the Azure B1ms / OCI E2.1.Micro fallback) and pushes by digest;
+    # image-manifest then tags one multi-arch manifest, so deploy.sh pulls the same tag anywhere.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [format, build]
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/arm64
+            os: ubuntu-24.04-arm
+          - platform: linux/amd64
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       packages: write
@@ -193,8 +203,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-ubuntu-24.04-arm-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-ubuntu-24.04-arm-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-
       - name: Bootstrap vcpkg
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
@@ -205,6 +215,50 @@ jobs:
         run: cmake --preset release && cmake --build --preset release
       - name: Test release build
         run: ctest --preset release
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/image/Dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+      - name: Export digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.os }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  image-manifest:
+    name: release image (multi-arch manifest)
+    needs: [image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -218,11 +272,11 @@ jobs:
           tags: |
             type=sha,format=long
             type=raw,value=main
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: infra/image/Dockerfile
-          platforms: linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Create and push the manifest list
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$image@sha256:%s " *)
+          docker buildx imagetools inspect "$image:main"
