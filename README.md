@@ -217,7 +217,7 @@ Each answer comes from `tv-col query` and is graded automatically. Most must mat
 
 | | MCP | Baseline |
 |---|---|---|
-| Correct | **100/100** | 38/100 (34 without the audit-flagged runs) |
+| Correct | **100/100** | **34/100** (38/100 counting the 5 sandbox-leak runs) |
 | Median per question | 3.5 s, 2 turns, 1 tool call | 111 s, 9 turns, 9 tool calls |
 | Wall time, 100 questions, 4 at a time | 94 s | 67 min |
 | Output tokens | 27,850 | 701,213 |
@@ -239,4 +239,4 @@ The audit flagged 5 baseline runs that left the sandbox and found the repo in th
 - one loaded the built Python bindings
 - one only looked around
 
-Four of the five answered correctly, which gives 34/100 without them. The sandbox limits tools, not filesystem reads. The full report with failure examples is `docs/results/mcp-eval-2026-12-23.md`. The 20-question pilot that came first took 19 s (MCP, $0.39) and 22 min (baseline, $4.26).
+Four of the five answered correctly. **The baseline result we report is 34/100**, with those runs excluded. The 38/100 that `make mcp-eval` prints as "accuracy" counts them. Always quote the clean number ("correct without audit flags" in the report). The sandbox limits tools, not filesystem reads. The full report with failure examples is `docs/results/mcp-eval-2026-12-23.md`. The 20-question pilot that came first took 19 s (MCP, $0.39) and 22 min (baseline, $4.26).
