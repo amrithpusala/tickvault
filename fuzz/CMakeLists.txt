@@ -28,6 +28,9 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++ modules here. With clang and C++23, CMake 3.28+ scans for them by default, which needs
+# clang-scan-deps (not installed with Ubuntu's clang-20 package).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(TV_BUILD_TESTS "Build unit tests" OFF)
 option(TV_BUILD_BENCH "Build benchmarks" OFF)

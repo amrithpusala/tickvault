@@ -161,7 +161,7 @@ jobs:
         run: make fuzz-run FUZZ_CXX=clang++-20 FUZZ_SECONDS=60
       - name: Show CMake's configure log
         if: failure()
-        run: grep -B5 -A40 -E 'Threads|LIBC_PTHREAD' build/fuzz/CMakeFiles/CMakeConfigureLog.yaml | head -150 || true
+        run: grep -B2 -A6 -E 'not found|error' build/fuzz/CMakeFiles/CMakeConfigureLog.yaml | head -120 || true
       - name: Upload crashes
         if: failure()
         uses: actions/upload-artifact@v4
