@@ -207,3 +207,53 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
   The main build uses GCC 13, so this matters only for clang builds on Linux.
 - On macOS the fuzz build links with `/usr/bin/ld`. An older ld earlier on PATH (Anaconda's
   cctools) asserts on LLVM 2x objects.
+
+## 2026-12-23: Azure for Students fallback (infra/azure)
+OCI had no A1 capacity for over a day, so `infra/azure/` is a fallback that can be applied
+instead. It's a bridge of about 3.5 months, not a free home. Full steps are in
+`docs/deploy-azure.md`.
+- Size: `Standard_B1ms` (x86_64, 1 vCPU, 2 GiB), $15.11/month in East US, the cheapest size
+  with 2+ GB. ARM isn't cheaper on Azure (B2pls_v2 is $24.53). The free 12-month sizes all have
+  1 GiB, below the 1 GB recorder cap plus monitoring.
+- Disks: a 128 GB Standard HDD data disk (S10, $5.89) instead of 150 GB, because 150 GB bills
+  at the 256 GB tier (S15, $11.33) and retention peaks around 81 GB. The OS disk is 32 GB
+  Standard HDD (S4, $1.54). The variables only allow these tiers.
+- Total about $28/month including a ~$3.65 Standard static IP and ~$2 of HDD transactions
+  (an estimate, to be checked in Cost analysis), so $100 lasts about 3.5 months. The Students
+  subscription is disabled when the credit runs out, so it can't bill. A subscription budget
+  ($28) emails at 50/80/100% of actual spend and at a 100% forecast. Microsoft's docs disagree on
+  whether budgets work on this offer, so `create_budget` can turn it off.
+- Reuse: the OCI cloud-init is read from `infra/terraform/` and one detail is swapped with
+  `replace()`, the wait for the data disk (`/dev/disk/azure/data/by-lun/0` or
+  `/dev/disk/azure/scsi1/lun0` instead of `/dev/oracleoci/oraclevdb`). A precondition fails the
+  plan if the OCI file changes so the swap no longer matches. The admin user is `ubuntu` as on
+  OCI, so deploy.sh, remote-install.sh, the systemd units, retention and compose are unchanged.
+- CI images are multi-arch from now on, replacing "aarch64 only for now" above. Each
+  architecture builds and tests natively (ubuntu-24.04-arm, ubuntu-24.04), pushes by digest, and
+  a merge job tags one manifest list `sha-<commit>` and `main`. deploy.sh pulls the same tag on
+  OCI and Azure.
+- Network: an NSG with a single inbound rule, TCP 22 from `ssh_ingress_cidr`, on both the subnet
+  and the NIC. Standard public IPs are closed unless an NSG allows traffic.
+- Not run: `terraform apply`. Only `terraform validate` (azurerm 5.16). The image URN, the
+  disk symlink path and budget support on this offer are checked during the deploy (doc steps 2
+  and 4).
+
+## ROADMAP
+The remaining work, in order. Each item gets its own branch and PR. Items marked **(needs you)**
+create cloud resources or cost money, so they wait for a go-ahead.
+1. Azure for Students fallback: `infra/azure`, multi-arch images (branch `infra-azure`).
+2. Phase 5 polish: README, fuzzing, security pass (PR #4, `phase5-polish`, another session's
+   work, not touched here).
+3. `make soak DURATION=...`: start the recorder, scrape `:9100/metrics` every 10 s into
+   `runs/<UTC>/metrics.csv`, run tv-inspect at the end, and print per-feed checksums, gaps,
+   resyncs, reconnects and peak RSS against 1 GB (follow-up 1 above).
+4. Writer speed: stop encoding every group's full book only to compare it with the diff
+   (Phase 3b open item, writer about 25% slower).
+5. Single-thread scans: close the up-to-1.5x gap to DuckDB (zstd is about half the profile;
+   README lists the next steps).
+6. Stricter MCP eval baseline sandbox, so baseline runs can't read the repo (Phase 4 open item).
+   Re-running the eval uses subscription quota.
+7. **(needs you)** Deploy and record 24/7: apply `infra/terraform` (OCI) or `infra/azure`, run
+   deploy.sh, then a 24 h soak with saved metrics on the VM.
+8. **(needs you)** Off-box archive for raw frames older than 30 days. It needs a paid bucket or
+   another store, because OCI's free Object Storage is only 20 GB.
