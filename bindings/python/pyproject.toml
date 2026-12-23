@@ -1,0 +1,25 @@
+[build-system]
+requires = ["scikit-build-core>=1.2", "pybind11>=3.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "tickvault"
+version = "0.1.0"
+description = "Read TickVault .tvc order book files: book_at and scan as zero-copy Arrow tables"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["pyarrow>=14"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.scikit-build]
+# The C++ libraries come from the repo (../../libs) and their dependencies from vcpkg
+# (VCPKG_ROOT), as for the main build. See CMakeLists.txt.
+cmake.version = ">=3.25"
+ninja.version = ">=1.11"
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["src/tickvault"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
