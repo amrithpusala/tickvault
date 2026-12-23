@@ -59,13 +59,14 @@ std::expected<BookAtInfo, FormatError> Reconstructor::book_at(std::int64_t t, Fl
   if (clears_) {
     // A snapshot message in the prefix defines the whole book from there on.
     out.clear();
+    out.apply_events(updates_);
   } else {
-    if (auto r = reader_->book_before(g, out); !r) {
+    // Keyframe, diffs and the group's replay in one merge.
+    if (auto r = reader_->book_before(g, out, updates_); !r) {
       return std::unexpected(r.error());
     }
     info.diffs_applied = g - groups[g].keyframe;
   }
-  out.apply_events(updates_);
   if (depth > 0) {
     out.truncate(depth);
   }
