@@ -2,6 +2,81 @@
 
 A C++23 recorder for live L2 order books from Kraken, OKX and Coinbase. It verifies the books as they arrive and stores every frame in crash-safe segment files. See `CLAUDE.md` for the project goals and standards. `docs/feeds.md` has the feed specs, checked against the official docs and live data, and `docs/decisions.md` records design decisions.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph venues[Exchanges]
+    K[Kraken WS v2]
+    O[OKX WS v5]
+    C[Coinbase level2]
+  end
+  subgraph rec[tv-recorder]
+    WS[Boost.Beast TLS websockets] --> P[simdjson parsers]
+    P --> BT["BookTracker: CRC32 / seq checks, gap → resync"]
+  end
+  K & O & C --> WS
+  BT --> RAW[("raw/*.seg: zstd frames")]
+  BT --> EV[("events/*.seg: BookEvent records, CRC32C")]
+  BT -. metrics .-> PROM[Prometheus → Grafana]
+  EV --> RET[tv-retention: verify, zstd, expire]
+  EV --> CONV[tv-col convert]
+  CONV --> TVC[(".tvc: columns + snapshots + footer")]
+  TVC --> FMT["tv-format: book_at, scan"]
+  FMT --> CLI["tv-col: verify, scan, query"]
+  FMT --> PY["tickvault (Python, zero-copy Arrow)"]
+  PY --> MCP["tv-mcp (MCP server)"]
+  MCP --> AG[AI agents]
+```
+
+The recorder runs 24/7 on an OCI Ampere A1 VM (`infra/`). The columnar side runs anywhere the files are.
+
+## Quickstart
+
+```sh
+make release                                               # C++23 build, deps via vcpkg (VCPKG_ROOT)
+./build/release/apps/tv-recorder/tv-recorder --run-for 300 # record all six feeds for 5 min -> ./data
+./build/release/apps/tv-recorder/tv-inspect data           # every segment intact?
+./build/release/apps/tv-col/tv-col convert --out tvc data/events
+./build/release/apps/tv-col/tv-col query feeds tvc         # feeds and their time ranges
+./build/release/apps/tv-col/tv-col query book tvc/kraken/BTC-USD/<date>/<HH>.tvc --at <ns> --depth 5
+
+uv pip install ./bindings/python                           # tickvault: book_at / scan as Arrow
+(cd apps/tv-mcp && uv sync)                                # MCP server and its venv
+claude mcp add tickvault -- $PWD/apps/tv-mcp/.venv/bin/tv-mcp --data $PWD/tvc
+```
+
+## Results
+
+All numbers come from the 30-minute recording of 2026-12-21 (6 feeds, 3,185,578 events) on an Apple M-series laptop. Each one is reproduced with `make bench`, `make eval` or `make mcp-eval` (`DATA=<recorder data dir>`).
+
+| Goal | Result | Report |
+|---|---|---|
+| Integrity: 0 checksum failures | 0 of 681,444 Kraken CRC32 checks failed; 0 of 34,406 OKX seq links broke; no gaps, resyncs or reconnects | [Phase 1](#phase-1-results-local-2026-12-21), [format eval](docs/results/format-eval-20261222T231545Z.md) |
+| Smaller than Parquet+zstd | 5.99 bytes/event (archive layout: 5.49) vs 7.69 (Parquet default) | [format eval](docs/results/format-eval-20261222T231545Z.md), [second run](docs/results/format-eval-20261222T230424Z.md) |
+| `book_at` < 1 ms p99 | 0.30-0.96 ms at full depth (median of 4 runs per feed). Coinbase BTC went to 1.34 ms in 1 of 4 runs | [Results](#results-30-minute-recording-6-feeds-3185578-events-apple-m-series-laptop-10-cpus-2026-12-22) |
+| Time-range scans | 1-min and 10-min ranges: 1.15-11x faster than DuckDB. Whole file: 1.2-2.5x faster on 10 threads; on 1 thread DuckDB wins 5 of 6 feeds | [format eval](docs/results/format-eval-20261222T231545Z.md) |
+| Recorder under 1 GB RSS | 76 MB (60 s smoke run) | [Phase 1](#phase-1-results-local-2026-12-21) |
+| Agents answer from the history | MCP 100/100; baseline without MCP **34/100** (sandbox-leak runs excluded) | [MCP eval](docs/results/mcp-eval-2026-12-23.md) |
+
+What still misses is listed under [Phase 3 → 3b](#phase-3--3b).
+
+## Design decisions
+
+`docs/decisions.md` records each decision with its reason and the measurements behind it:
+
+- [2026-12-20: C++23, not C++20](docs/decisions.md#2026-12-20-c23-not-c20)
+- [2026-12-20: Add spdlog and toml++](docs/decisions.md#2026-12-20-add-spdlog-and-toml)
+- [2026-12-20: Build for both aarch64 and x86_64 Linux](docs/decisions.md#2026-12-20-build-for-both-aarch64-and-x86_64-linux)
+- [2026-12-20: Local toolchain via Homebrew and ~/vcpkg](docs/decisions.md#2026-12-20-local-toolchain-via-homebrew-and-vcpkg)
+- [2026-12-20: Integrity and pair choices (carried over from the Rust plan)](docs/decisions.md#2026-12-20-integrity-and-pair-choices-carried-over-from-the-rust-plan)
+- [Follow-ups for the next session (recorded 2026-12-21)](docs/decisions.md#follow-ups-for-the-next-session-recorded-2026-12-21)
+- [2026-12-21: OCI deployment layout](docs/decisions.md#2026-12-21-oci-deployment-layout)
+- [2026-12-21: Retention](docs/decisions.md#2026-12-21-retention)
+- [2026-12-22: Columnar format (.tvc), Phase 3](docs/decisions.md#2026-12-22-columnar-format-tvc-phase-3)
+- [2026-12-22: Columnar format v2, Phase 3b (snapshot diffs, stream body, parallel decode)](docs/decisions.md#2026-12-22-columnar-format-v2-phase-3b-snapshot-diffs-stream-body-parallel-decode)
+- [2026-12-23: Python bindings, MCP server and agent eval, Phase 4](docs/decisions.md#2026-12-23-python-bindings-mcp-server-and-agent-eval-phase-4)
+
 ## Build
 
 You need GCC 13+, Clang 17+ or Apple Clang 16+, plus CMake 3.25+, Ninja and vcpkg (`VCPKG_ROOT`, default `~/vcpkg`).
@@ -13,6 +88,8 @@ make asan      # tests under AddressSanitizer
 make ubsan     # tests under UndefinedBehaviorSanitizer
 make tidy      # clang-tidy (warnings are errors)
 make lint      # clang-format check (pinned 23.1.8 via uvx)
+make fuzz-run  # libFuzzer: codec, segment reader, .tvc reader, int columns (FUZZ_SECONDS=60 each)
+make python-test mcp-test   # pytest for the bindings and the MCP server
 make release
 ```
 
