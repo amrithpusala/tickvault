@@ -158,3 +158,85 @@ Ranges cover both eval runs (`runs/<time>/eval/results.md`). Decoding every colu
 
   Lighter compression on the hot columns would help, as would separate per-side price and size columns that allow SIMD prefix sums, and a vectorized filter and aggregate.
 - **Encoding is about 25% slower.** The writer encodes every group's full book just to compare its size with the diff. Estimating the size from level counts first would avoid most of that work.
+
+## Python bindings (Phase 4)
+
+```sh
+uv pip install ./bindings/python      # builds the extension (needs vcpkg, as for the C++ build)
+make python-test TVC=runs/<run>/tvc   # pytest; TVC adds the checks against tv-col query
+```
+
+```python
+import tickvault
+f = tickvault.open("runs/<run>/tvc/kraken/BTC-USD/2026-12-21/01.tvc")
+book = f.book_at("2026-12-21T01:40:00Z", depth=10)  # pyarrow.Table: side, level, price, size
+events = f.scan(f.first_ts, f.first_ts + 60 * 10**9)  # recv_ts, exchange_ts, side, price, size, flags
+tickvault.format_fixed(book["price"][0].as_py())     # "45923.3": prices are int64 at 1e-8
+```
+
+- Tables come through the Arrow C Data Interface (PyCapsules), with no Arrow C++ dependency. `scan` hands the decoder's int64 vectors to Arrow as they are, one record batch per row group, and pytest checks the buffer addresses. `side` and `flags` are unpacked from a byte per row. `book_at` builds its columns once from the reconstructed book.
+- `scan(t0, t1)` selects events by time key (running max of `recv_ts`), the same definition `book_at` uses, so each group's slice is contiguous. `tv-col scan` filters on raw `recv_ts`.
+- Tables stay valid after the file is closed or deleted.
+
+## MCP server (Phase 4)
+
+`apps/tv-mcp` is a stdio MCP server built on the official Python SDK (`mcp` 2.4) and the bindings:
+
+```sh
+make mcp-test TVC=runs/<run>/tvc
+claude mcp add tickvault -- $PWD/apps/tv-mcp/.venv/bin/tv-mcp --data $PWD/runs/<run>/tvc
+```
+
+Tools (typed, structured output; prices and sizes are exact decimal strings; times are ISO-8601 UTC or integer ns):
+
+- `list_feeds_and_time_ranges()`
+- `get_book(exchange, symbol, ts, depth=10)`: depth 0 returns every level
+- `get_mid_price(exchange, symbol, ts)`: best bid and ask with sizes, mid, spread
+- `get_spread_series(exchange, symbol, start, end, step_seconds="60")`: samples plus mean, min and max
+- `get_volume_at_levels(exchange, symbol, ts, levels=N | within_bps=B)`
+
+Unknown feeds, times outside the recording and bad arguments come back as tool errors with the reason. Each hour file starts with an empty book, so right after a rotation a query only sees levels the venue has sent since.
+
+`tv-col query {book|mid|spread|volume|feeds}` gives the same answers by replaying every event through `tv::OrderBook`. It doesn't use `book_at`, the bindings or the server, so it serves as ground truth. Comparing the server with it on the recording found an int64 overflow: Coinbase rests asks near 64 million USD, and `price * 2e4` wrapped in Arrow.
+
+### Agent eval (`make mcp-eval`, 2026-12-23)
+
+100 questions about the 30-minute recording, generated from 13 templates with a fixed seed. The templates cover:
+
+- book state at a time: mid, best bid, spread, best-ask size, k-th level price and size
+- resting size over the best N levels or within B bps of the mid
+- mean and max spread over a sampled window
+- mid change between two times
+- which exchange had the highest mid
+- feed time ranges
+
+Each answer comes from `tv-col query` and is graded automatically. Most must match exactly; a mean spread may differ by up to 1e-4 relative, and a time by up to 1 ms. The agent is Claude Code 2.1.356 headless (`claude -p`), with **claude-sonnet-5-5** in both arms. Both arms get the same prompt, at most 30 turns, a 600 s timeout and no user settings or plugins, and run 4 at a time.
+
+- **mcp:** only the tickvault MCP tools.
+- **baseline:** Bash, Read, Grep and Glob in a temporary directory with the .tvc files, README, docs and a `tv-col` limited to scan, info and verify (`query` refused).
+
+| | MCP | Baseline |
+|---|---|---|
+| Correct | **100/100** | 38/100 (34 without the audit-flagged runs) |
+| Median per question | 3.5 s, 2 turns, 1 tool call | 111 s, 9 turns, 9 tool calls |
+| Wall time, 100 questions, 4 at a time | 94 s | 67 min |
+| Output tokens | 27,850 | 701,213 |
+| CLI list-price estimate (not billed on a subscription) | $1.87 | $18.86 |
+
+The 62 baseline misses break down like this:
+
+- **50 declined** (`unknown`, `unavailable`). The agent wouldn't reverse-engineer the format from the bytes and asked for the headers or for `query`.
+- **5 wrong values.** Three `bps_volume` answers are exactly twice the truth (its hand-written decoder double-counted), one mid is off by a tick, and one level size is wrong.
+- **4 with no ANSWER line**, mostly a decoder still in progress when turns ran out.
+- **3 timeouts.**
+
+When the baseline did decode the format, it took 3-10 minutes per question.
+
+The audit flagged 5 baseline runs that left the sandbox and found the repo in the home directory:
+
+- three read the `tv-format` headers to write a decoder
+- one linked the repo's `tv-format` library
+- one loaded the built Python bindings
+- one only looked around
+
+Four of the five answered correctly, which gives 34/100 without them. The sandbox limits tools, not filesystem reads. The full report with failure examples is `docs/results/mcp-eval-2026-12-23.md`. The 20-question pilot that came first took 19 s (MCP, $0.39) and 22 min (baseline, $4.26).

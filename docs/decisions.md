@@ -167,3 +167,28 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
   the next steps.
 - The writer is about 25% slower (3.4-5.7M events/s), because it encodes every group's full
   book to compare its size with the diff. That's an open item.
+
+## 2026-12-23: Python bindings, MCP server and agent eval, Phase 4
+- Bindings use pybind11 and export Arrow through the C Data Interface (PyCapsules) instead of
+  linking Arrow C++, so the wheel needs no Arrow build and pyarrow (or any Arrow consumer)
+  imports the decoder's buffers without a copy. They build with scikit-build-core.
+- The bindings have their own vcpkg manifest (zstd, zlib, crc32c, same baseline) and install
+  tree in their build directory. Sharing the repo's `vcpkg_installed` let a wheel build that
+  saw another compiler (Homebrew LLVM on PATH) start rebuilding every package of the main build.
+- `scan(t0, t1)` filters on the time key (running max of recv_ts), as `book_at` does, so each
+  group's slice is contiguous and zero-copy. It differs from `tv-col scan` (raw recv_ts) when
+  the clock steps back.
+- Ground truth for the eval is `tv-col query`, a full replay through `tv::OrderBook`, not
+  `book_at`, so the eval also checks the snapshot path. A property test ties the two together.
+  The real-data comparison found an int64 overflow in the MCP server's bps band (Coinbase asks
+  near 64M USD times 2e4); bounds are now divided out in Python ints.
+- MCP server: official Python SDK 2.4 (`MCPServer`), stdio, typed Pydantic outputs, prices as
+  exact decimal strings. Expected errors are `ToolError`s so the model sees the reason; other
+  exceptions stay generic.
+- Eval: claude -p with claude-sonnet-5-5 in both arms (cheaper on subscription quota than Opus;
+  the question is the tools, not the model). Same prompt, 30 turns, 600 s. The baseline gets
+  Bash and a tv-col wrapper without `query`. Results: MCP 100/100, baseline 38/100 (34 without
+  runs that read the repo outside the sandbox). After the pilot, the prompt says the run is
+  unattended, because the baseline stopped to ask for permission that can't be given headless.
+- Open: the baseline sandbox doesn't stop filesystem reads (5 of 100 runs found the repo). A
+  stricter run would use Claude Code's sandbox settings or a container with only the data.
