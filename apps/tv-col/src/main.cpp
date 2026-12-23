@@ -14,10 +14,18 @@
 //       Fixed 56-byte rows for the Python baseline (layout: FLAT in eval/eval.py).
 //   tv-col info FILE.tvc...
 //       Bytes per chunk kind and the encoding each int chunk chose.
+//   tv-col query book FILE.tvc --at T [--depth N]      (depth 0: every level; default 10)
+//   tv-col query mid FILE.tvc --at T
+//   tv-col query spread FILE.tvc --from T0 --to T1 --step S
+//   tv-col query volume FILE.tvc --at T (--levels N | --bps B)
+//   tv-col query feeds DIR|FILE.tvc...
+//       Ground truth by full replay through tv::OrderBook (query.hpp), as one JSON line.
+//       Times are ns since the Unix epoch; prices and sizes are exact decimal strings.
 //
 // Exit status: 0 ok, 1 a check failed, 2 usage error.
 
 #include "load.hpp"
+#include "query.hpp"
 #include "tv/book/checksum.hpp"
 #include "tv/book/order_book.hpp"
 #include "tv/book/sequence.hpp"
@@ -586,19 +594,40 @@ int cmd_info(const Args& a) {
   return status;
 }
 
+int cmd_query(const Args& a) {
+  if (a.pos.empty()) {
+    err("usage: tv-col query {book|mid|spread|volume|feeds} ...\n");
+    return 2;
+  }
+  tv::col::QueryArgs q;
+  q.what = a.pos[0];
+  q.pos.assign(a.pos.begin() + 1, a.pos.end());
+  for (const auto& [k, v] : a.opts) {
+    q.opts.insert_or_assign(k, v);
+  }
+  auto r = tv::col::run_query(q);
+  if (!r) {
+    err(r.error() + "\n");
+    return r.error().starts_with("usage:") ? 2 : 1;
+  }
+  out(*r + "\n");
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
     const std::span args(argv, static_cast<std::size_t>(argc));
     if (args.size() < 2) {
-      err("usage: tv-col {convert|verify|scan|export-flat|info} ...\n");
+      err("usage: tv-col {convert|verify|scan|export-flat|info|query} ...\n");
       return 2;
     }
     const std::string cmd = args[1];
-    const Args a =
-        parse_args(args.subspan(2), {"--out", "--rows", "--keyframe-rows", "--body", "--level",
-                                     "--kraken-precision", "--probes", "--repeat", "--threads"});
+    const Args a = parse_args(args.subspan(2),
+                              {"--out", "--rows", "--keyframe-rows", "--body", "--level",
+                               "--kraken-precision", "--probes", "--repeat", "--threads", "--at",
+                               "--depth", "--from", "--to", "--step", "--levels", "--bps"});
     if (cmd == "convert") {
       return cmd_convert(a);
     }
@@ -613,6 +642,9 @@ int main(int argc, char** argv) {
     }
     if (cmd == "info") {
       return cmd_info(a);
+    }
+    if (cmd == "query") {
+      return cmd_query(a);
     }
     err("unknown command: " + cmd + "\n");
     return 2;
