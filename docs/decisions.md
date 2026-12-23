@@ -207,3 +207,27 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
   The main build uses GCC 13, so this matters only for clang builds on Linux.
 - On macOS the fuzz build links with `/usr/bin/ld`. An older ld earlier on PATH (Anaconda's
   cctools) asserts on LLVM 2x objects.
+
+## ROADMAP
+Remaining work, in order. Each item gets its own branch and PR, which merges once CI passes.
+Items marked **(needs owner)** cost money, create or change cloud resources, or make the repo
+public, so they wait for the owner's go-ahead.
+
+1. ~~Phase 5 polish: README, libFuzzer targets, security pass~~ (PR #4)
+2. **`book_at` p99 under 1 ms on every run.** The default layout reached 1.34 ms on Coinbase
+   BTC-USD in 1 of 4 runs. Profile the tail. Then cap the number of diffs a query merges
+   (periodic checkpoint diffs against the keyframe) or decode the keyframe and diffs in
+   parallel. Report p99 over many runs, not one.
+3. **`make soak`** (follow-up 1, 2026-12-21). Starts the recorder for DURATION, scrapes
+   `:9100/metrics` every 10 s into `runs/<ts>/metrics.csv`, then runs tv-inspect. It prints
+   checksum checks and failures, gaps, resyncs and reconnects per feed, plus peak RSS against
+   the 1 GB budget. Run once locally (30 min) and commit the report.
+4. **Single-thread whole-file scans.** DuckDB is up to 1.5x faster on 5 of 6 feeds; zstd is
+   about 49% of the time. Try lighter compression on the hot columns, per-side columns that
+   allow SIMD prefix sums, and a vectorized filter and aggregate. Keep the size goal.
+5. **Encoding speed** (about 25% slower than Phase 3). Estimate keyframe size from level counts
+   instead of encoding every group's full book.
+6. **(needs owner)** Deploy to OCI with `infra/` (terraform apply, deploy.sh), then a 24 h soak
+   on the VM with `make soak`.
+7. **(needs owner)** Make the repository public. The owner decides first whether to keep the
+   commit author email in history (rewriting it needs a force-push).
