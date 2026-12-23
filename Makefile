@@ -3,7 +3,7 @@ export VCPKG_ROOT ?= $(HOME)/vcpkg
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
-.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data \
+.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak \
         python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
@@ -41,6 +41,12 @@ DATA ?= $(HOME)/tickvault/data
 RUN_DIR := runs/$(shell date -u +%Y%m%dT%H%M%SZ)
 # Kraken display precision from its instrument channel (docs/feeds.md), for checksum verification.
 KRAKEN_PRECISION ?= BTC/USD=1:8 ETH/USD=2:8
+
+# Soak run: start a local recorder for DURATION seconds, scrape :9100/metrics every 10 s into
+# runs/<UTC>/metrics.csv, verify sealed segments with tv-inspect and print the per-feed summary.
+DURATION ?= 1800
+soak: release
+	TV_SOAK_START=1 TV_INSPECT=./build/release/apps/tv-recorder/tv-inspect infra/scripts/soak.sh $(DURATION)
 
 check-data:
 	@test -d "$(DATA)/events" || { echo "no $(DATA)/events: run with DATA=<recorder data dir>"; exit 1; }
