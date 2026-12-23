@@ -298,7 +298,8 @@ std::expected<SnapshotKind, FormatError> Reader::read_snapshot(std::size_t group
   return *kind;
 }
 
-std::expected<void, FormatError> Reader::book_before(std::size_t group, FlatBook& out) {
+std::expected<void, FormatError> Reader::book_before(std::size_t group, FlatBook& out,
+                                                     std::span<const BookUpdate> tail) {
   Impl& r = *impl_;
   if (group >= r.footer.groups.size()) {
     return std::unexpected(FormatError{.kind = FormatError::Kind::kRange, .what = {}});
@@ -311,7 +312,7 @@ std::expected<void, FormatError> Reader::book_before(std::size_t group, FlatBook
   if (*key != SnapshotKind::kFull) {
     return std::unexpected(FormatError{.kind = FormatError::Kind::kCorrupt, .what = "keyframe"});
   }
-  r.diffs.resize(group - k);
+  r.diffs.resize(group - k + (tail.empty() ? 0 : 1));
   for (std::size_t h = k + 1; h <= group; ++h) {
     const auto kind = read_snapshot(h, r.full_scratch, r.diffs[h - k - 1]);
     if (!kind) {
@@ -321,6 +322,9 @@ std::expected<void, FormatError> Reader::book_before(std::size_t group, FlatBook
       // A full snapshot after the named keyframe contradicts the footer.
       return std::unexpected(FormatError{.kind = FormatError::Kind::kCorrupt, .what = "keyframe"});
     }
+  }
+  if (!tail.empty()) {
+    collapse(tail, r.diffs.back());
   }
   out.apply_diffs(r.diffs);
   return {};

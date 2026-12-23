@@ -243,8 +243,11 @@ class Reader {
   // The group's snapshot chunk as stored: a full book into `full` or a diff into `diff`.
   std::expected<SnapshotKind, FormatError> read_snapshot(std::size_t group, FlatBook& full,
                                                          BookDiff& diff);
-  // The full book before the group's first event: its keyframe plus the diffs since.
-  std::expected<void, FormatError> book_before(std::size_t group, FlatBook& out);
+  // The full book before the group's first event: its keyframe plus the diffs since. `tail`
+  // (the group's leading events, none of which clears the book) is collapsed into one more diff
+  // and merged with the others, so the book is rewritten once, not once more for the replay.
+  std::expected<void, FormatError> book_before(std::size_t group, FlatBook& out,
+                                               std::span<const BookUpdate> tail = {});
   // Append the group's events to `out`.
   std::expected<void, FormatError> read_events(std::size_t group, std::vector<BookEvent>& out);
   // The raw (decompressed, still encoded) bytes of one chunk, for tools and tests.

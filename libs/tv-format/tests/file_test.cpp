@@ -105,6 +105,23 @@ void check_round_trip(const std::vector<BookEvent>& events, Exchange ex) {
     RC_ASSERT((*kind == tv::fmt::SnapshotKind::kFull) == (info.keyframe == g));
     RC_ASSERT(info.keyframe == g ||
               info.first_row - r->groups()[info.keyframe].first_row < opts.keyframe_rows);
+    // With a tail, the same call also replays the group's leading events (up to the first
+    // snapshot message, which a tail must not hold) in one merge.
+    std::size_t m = *rc::gen::inRange<std::size_t>(0, info.rows + 1);
+    std::vector<tv::fmt::BookUpdate> tail;
+    tv::fmt::FlatBook expected = replay;
+    for (std::size_t i = 0; i < m; ++i) {
+      const BookEvent& ev = events[next + i];
+      if ((ev.flags & tv::flags::kSnapshot) != 0 && (ev.flags & tv::flags::kBatchStart) != 0) {
+        break;
+      }
+      tail.push_back(
+          {.price = ev.price.raw, .size = ev.size.raw, .side = ev.side, .flags = ev.flags});
+      expected.apply_event(ev.side, ev.price.raw, ev.size.raw, ev.flags);
+    }
+    tv::fmt::FlatBook with_tail;
+    RC_ASSERT(r->book_before(g, with_tail, tail).has_value());
+    RC_ASSERT(with_tail == expected);
     for (std::size_t i = 0; i < info.rows; ++i, ++next) {
       const BookEvent& ev = events[next];
       replay.apply_event(ev.side, ev.price.raw, ev.size.raw, ev.flags);
