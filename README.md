@@ -77,6 +77,8 @@ What still misses is listed under [Phase 3 → 3b](#phase-3--3b).
 - [2026-12-22: Columnar format v2, Phase 3b (snapshot diffs, stream body, parallel decode)](docs/decisions.md#2026-12-22-columnar-format-v2-phase-3b-snapshot-diffs-stream-body-parallel-decode)
 - [2026-12-23: Python bindings, MCP server and agent eval, Phase 4](docs/decisions.md#2026-12-23-python-bindings-mcp-server-and-agent-eval-phase-4)
 
+Security policy, what is fuzzed, and the audit done before publishing: [SECURITY.md](SECURITY.md).
+
 ## Build
 
 You need GCC 13+, Clang 17+ or Apple Clang 16+, plus CMake 3.25+, Ninja and vcpkg (`VCPKG_ROOT`, default `~/vcpkg`).
