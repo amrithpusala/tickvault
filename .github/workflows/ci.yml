@@ -68,6 +68,43 @@ jobs:
         if: matrix.preset != 'tidy'
         run: ctest --preset ${{ matrix.preset }}
 
+  python:
+    name: python bindings and MCP server
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-13
+      CXX: g++-13
+      VCPKG_FORCE_SYSTEM_BINARIES: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build g++-13 pkg-config \
+            curl zip unzip tar
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-python-ubuntu-24.04-${{ env.VCPKG_COMMIT }}-${{ hashFiles('bindings/python/vcpkg.json') }}
+          restore-keys: vcpkg-python-ubuntu-24.04-${{ env.VCPKG_COMMIT }}-
+      - name: Bootstrap vcpkg
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$VCPKG_COMMIT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Bindings (pytest)
+        working-directory: bindings/python
+        run: |
+          uv venv -p 3.12 .venv
+          uv pip install -p .venv/bin/python . pytest
+          .venv/bin/python -m pytest -q
+      - name: MCP server (pytest)
+        working-directory: apps/tv-mcp
+        run: uv sync -p 3.12 && uv run pytest -q
+
   image:
     name: release image (aarch64)
     # Only tested code from main becomes an image.
