@@ -1,0 +1,27 @@
+# gitleaks config: the default rules plus two this repo needs before and after going public.
+# CI runs `gitleaks git` over the full history on every push (.github/workflows/ci.yml).
+title = "tickvault"
+
+[extend]
+useDefault = true
+
+# A real OCI resource ID ends in a 60-character hash. Placeholders such as
+# "ocid1.tenancy.oc1..xxxx" (terraform.tfvars.example) don't match.
+[[rules]]
+id = "oci-ocid"
+description = "Oracle Cloud resource OCID"
+regex = '''ocid1\.[a-z0-9]+\.oc[0-9]+\.[a-z0-9-]*\.[a-z0-9]{60}'''
+keywords = ["ocid1"]
+
+# Public IPv4 addresses (a VM's address, a home IP in an ingress CIDR). Loopback, private
+# ranges, 0.0.0.0 and the documentation ranges (RFC 5737) are allowed.
+[[rules]]
+id = "public-ipv4"
+description = "Public IPv4 address"
+regex = '''\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\b'''
+
+[[rules.allowlists]]
+regexes = [
+  '''^(?:0\.0\.0\.0|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+)$''',
+  '''^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$''',
+]
