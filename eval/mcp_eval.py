@@ -505,6 +505,8 @@ def report(args) -> None:
             "no_answer": sum(g["given"] is None for g in graded),
             "timed_out": sum(g["timed_out"] for g in graded),
             "audit_flagged": [g["id"] for g in graded if g["audit"]],
+            # Correct answers from runs that stayed inside their sandbox.
+            "correct_unflagged": sum(g["correct"] and not g["audit"] for g in graded),
             "median_wall_s": median([g["wall_s"] for g in graded]),
             "total_wall_s": round(sum(g["wall_s"] for g in graded), 1),
             "median_turns": median([g["num_turns"] for g in graded]),
@@ -518,6 +520,8 @@ def report(args) -> None:
         (out / arm / "graded.jsonl").write_text("".join(json.dumps(g) + "\n" for g in graded))
         lines += [f"## {arm}", "",
                   f"- accuracy: {correct}/{n} ({100 * correct / n:.1f}%)" if n else "- no rows",
+                  f"- correct without audit flags (stayed in the sandbox): "
+                  f"{s['correct_unflagged']}/{n}",
                   f"- model: {', '.join(models)}",
                   f"- no ANSWER line: {s['no_answer']}, timed out: {s['timed_out']}, "
                   f"audit flags: {len(s['audit_flagged'])} {s['audit_flagged']}",
