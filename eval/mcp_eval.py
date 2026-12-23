@@ -244,7 +244,9 @@ you through your tools. {context}
 
 Question: {question}
 
-Give exact values, not approximations, unless a computation needs rounding. Write numbers as
+This runs unattended: no one can answer follow-up questions or grant permissions, so work
+it out with what you have. Give exact values, not approximations, unless a computation needs
+rounding. Write numbers as
 plain decimals in the venue's units, without thousands separators, currency symbols or units.
 End your reply with one line of the form:
 ANSWER: <value>"""
@@ -355,9 +357,9 @@ def run_one(q: dict, arm: str, args, mcp_config: Path, box: Path | None, out_dir
     final = r.get("result") or (s["texts"][-1] if s["texts"] else "")
     return {
         "id": q["id"], "arm": arm, "template": q["template"], "wall_s": round(wall, 2),
-        # A usage-limit stop is not an answer: leave it for a resumed run.
-        "completed": (s["result"] is not None or timed_out)
-        and "hit your" not in (r.get("result") or "") and "limit" not in (r.get("result") or "")[:80],
+        # An API error (a usage limit, an outage) is not an answer: leave it for a resumed run.
+        "completed": (s["result"] is not None and r.get("terminal_reason") != "api_error")
+        or timed_out,
         "timed_out": timed_out, "model": s["model"], "num_turns": r.get("num_turns"),
         "tool_calls": len(s["tool_calls"]), "tools": [c["name"] for c in s["tool_calls"]],
         "is_error": r.get("is_error"), "subtype": r.get("subtype"),
