@@ -137,8 +137,14 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
+          # clang uses the newest GCC installation it finds (14 on this image) for libstdc++.
           sudo apt-get install -y --no-install-recommends ninja-build clang-20 libclang-rt-20-dev \
-            pkg-config curl zip unzip tar
+            libstdc++-14-dev pkg-config curl zip unzip tar
+      - name: Check the toolchain
+        run: |
+          clang++-20 -v 2>&1 | grep -i 'selected gcc'
+          printf '#include <expected>\nint main() { std::expected<int, int> e = 1; return *e - 1; }\n' > t.cpp
+          clang++-20 -std=c++23 -pthread -fsanitize=fuzzer-no-link,address t.cpp -o t && ./t
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4
         with:
