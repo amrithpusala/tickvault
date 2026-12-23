@@ -27,6 +27,7 @@ if [[ -n ${GHCR_TOKEN:-} ]]; then
 fi
 
 echo "==> copying VM files"
+ssh "$host" 'mkdir -p tickvault-deploy/vm'
 rsync -az --delete "$repo/infra/vm/" "$host:tickvault-deploy/vm/"
 rsync -az "$repo/infra/scripts/remote-install.sh" "$host:tickvault-deploy/"
 
