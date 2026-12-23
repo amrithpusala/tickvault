@@ -21,7 +21,8 @@ vulnerability") rather than a public issue.
 ## Secrets and infrastructure
 
 - OCI credentials live in `~/.oci/config` on the operator's machine and are never committed.
-  Terraform reads the profile name only (`infra/terraform/variables.tf`).
+  Terraform names only the profile (`oci_profile`, default `DEFAULT`) and reads the operator's
+  SSH *public* key from `ssh_public_key_path` (`infra/terraform/variables.tf`).
 - `infra/terraform/terraform.tfvars`, Terraform state and `infra/vm/monitoring/.env` are
   gitignored. The committed `terraform.tfvars.example` holds placeholders only:
   `ocid1.tenancy.oc1..xxxx` and the documentation address `203.0.113.7/32` (RFC 5737).
