@@ -155,7 +155,7 @@ RC_GTEST_PROP(Query, ReplayMatchesBookAt, ()) {
   tv::fmt::Reconstructor rec(*r);
   tv::fmt::FlatBook got;
   bool ok = true;
-  auto e = tv::col::replay_at(path, times, [&](std::size_t i, const tv::OrderBook& book) {
+  const auto e = tv::col::replay_at(path, times, [&](std::size_t i, const tv::OrderBook& book) {
     ok = ok && rec.book_at(times[i], got).has_value() && got.to_order_book() == book;
   });
   RC_ASSERT(e.has_value());

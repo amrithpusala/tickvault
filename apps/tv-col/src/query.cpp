@@ -7,12 +7,15 @@
 #include "tv/format/file.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tv::col {
@@ -68,12 +71,12 @@ std::string format_half(std::int64_t a, std::int64_t b) {
     return s;
   }
   // The exact value has a 5 in the ninth decimal place. Inputs here are prices (positive).
-  if (s.find('.') == std::string::npos) {
-    s += ".";
+  if (!s.contains('.')) {
+    s += '.';
   }
   const std::size_t decimals = s.size() - s.find('.') - 1;
   s.append(static_cast<std::size_t>(kScaleDecimals) - decimals, '0');
-  s += "5";
+  s += '5';
   return s;
 }
 
@@ -81,13 +84,13 @@ std::string format_ratio(std::int64_t sum, std::int64_t n) {
   constexpr int kExtra = 4;  // 8 + 4 = 12 decimals
   const auto scaled = static_cast<i128>(sum) * 10'000 / n;
   const bool negative = scaled < 0;
-  auto mag = negative ? -scaled : scaled;
+  const auto mag = negative ? -scaled : scaled;
   constexpr i128 kDiv = static_cast<i128>(kScale) * 10'000;
   const auto whole = static_cast<std::uint64_t>(mag / kDiv);
   auto frac = static_cast<std::uint64_t>(mag % kDiv);
   std::string digits(static_cast<std::size_t>(kScaleDecimals + kExtra), '0');
-  for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
-    *it = static_cast<char>('0' + (frac % 10));
+  for (char& c : std::views::reverse(digits)) {
+    c = static_cast<char>('0' + (frac % 10));
     frac /= 10;
   }
   return std::string(negative ? "-" : "") + std::to_string(whole) + "." + digits;
@@ -139,7 +142,7 @@ std::string top_fields(const Top& t) {
   if (!t.bid || !t.ask) {
     return "\"best_bid\": " + (t.bid ? quote(t.bid->first.to_string()) : "null") +
            ", \"best_ask\": " + (t.ask ? quote(t.ask->first.to_string()) : "null") +
-           ", \"mid\": null, \"spread\": null";
+           R"(, "mid": null, "spread": null)";
   }
   return "\"best_bid\": " + quote(t.bid->first.to_string()) +
          ", \"best_ask\": " + quote(t.ask->first.to_string()) +
@@ -166,7 +169,7 @@ std::expected<std::string, std::string> query_book(const QueryArgs& q, bool top_
   const std::int64_t at = need_i64(q, "--at");
   const auto depth = static_cast<std::size_t>(opt_i64(q, "--depth").value_or(10));
   std::string body;
-  const std::int64_t t[] = {at};
+  const std::array<std::int64_t, 1> t = {at};
   auto e = replay_at(q.pos[0], t, [&](std::size_t, const OrderBook& b) {
     body = top_fields({b.best_bid(), b.best_ask()});
     if (!top_only) {
@@ -248,7 +251,7 @@ std::pair<std::int64_t, std::size_t> side_volume(const Map& side, Side s,
   std::int64_t vol = 0;
   std::size_t count = 0;
   for (const auto& [price, size] : side) {
-    if (levels && count == static_cast<std::size_t>(*levels)) {
+    if (levels && std::cmp_equal(count, *levels)) {
       break;
     }
     if (bps) {
@@ -278,12 +281,12 @@ std::expected<std::string, std::string> query_volume(const QueryArgs& q) {
     return std::unexpected("usage: give exactly one of --levels N (> 0) or --bps B (0-9999)");
   }
   std::string body;
-  const std::int64_t t[] = {at};
+  const std::array<std::int64_t, 1> t = {at};
   auto e = replay_at(q.pos[0], t, [&](std::size_t, const OrderBook& b) {
     const auto bid = b.best_bid();
     const auto ask = b.best_ask();
     if (bps && (!bid || !ask)) {
-      body = "\"error\": \"one side of the book is empty\"";
+      body = R"("error": "one side of the book is empty")";
       return;
     }
     const i128 mid_x2 = bid && ask ? static_cast<i128>(bid->first.raw) + ask->first.raw : 0;
