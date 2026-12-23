@@ -105,6 +105,41 @@ jobs:
         working-directory: apps/tv-mcp
         run: uv sync -p 3.12 && uv run pytest -q
 
+  fuzz:
+    name: fuzz (libFuzzer, 60 s per target)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+      VCPKG_FORCE_SYSTEM_BINARIES: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang-18 libclang-rt-18-dev \
+            pkg-config curl zip unzip tar
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-fuzz-ubuntu-24.04-${{ env.VCPKG_COMMIT }}-${{ hashFiles('fuzz/vcpkg.json') }}
+          restore-keys: vcpkg-fuzz-ubuntu-24.04-${{ env.VCPKG_COMMIT }}-
+      - name: Bootstrap vcpkg
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "$VCPKG_COMMIT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Fuzz
+        run: make fuzz-run FUZZ_CXX=clang++-18 FUZZ_SECONDS=60
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: build/fuzz/artifacts/
+
   image:
     name: release image (aarch64)
     # Only tested code from main becomes an image.

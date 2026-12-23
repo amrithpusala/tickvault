@@ -4,7 +4,7 @@ CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
 .PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data \
-        python-test mcp-test mcp-eval
+        python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
 	cmake --preset debug && cmake --build --preset debug
@@ -94,3 +94,34 @@ mcp-eval: release check-data
 	$(MCP_EVAL_RUN) --arm baseline
 	uv run --script eval/mcp_eval.py report --out $(RUN_DIR)/mcp_eval
 	@echo "mcp-eval: results in $(RUN_DIR)/mcp_eval"
+
+# libFuzzer targets (fuzz/): the event codec, the segment reader, the .tvc reader and the int
+# column decoder, with ASan and UBSan. Needs LLVM clang: Homebrew llvm on macOS (linked with
+# the system ld, not whatever ld is first on PATH), clang++ elsewhere.
+ifeq ($(shell uname -s),Darwin)
+FUZZ_CXX ?= $(shell brew --prefix llvm 2>/dev/null)/bin/clang++
+FUZZ_LDFLAGS ?= --ld-path=/usr/bin/ld
+else
+FUZZ_CXX ?= clang++
+FUZZ_LDFLAGS ?=
+endif
+FUZZ_SECONDS ?= 60
+FUZZ_TARGETS := fuzz_codec fuzz_segment fuzz_tvc fuzz_column
+FUZZ_DIR := build/fuzz
+
+fuzz:
+	CXX=$(FUZZ_CXX) cmake -S fuzz -B $(FUZZ_DIR) -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+	  -DCMAKE_EXE_LINKER_FLAGS="$(FUZZ_LDFLAGS)"
+	cmake --build $(FUZZ_DIR)
+	$(FUZZ_DIR)/make_seeds $(FUZZ_DIR)/corpus
+
+# Each target for FUZZ_SECONDS, growing $(FUZZ_DIR)/corpus. Crashes go to $(FUZZ_DIR)/artifacts.
+fuzz-run: fuzz
+	mkdir -p $(FUZZ_DIR)/artifacts
+	set -e; for t in $(FUZZ_TARGETS); do \
+	  echo "== $$t ($(FUZZ_SECONDS) s)"; \
+	  $(FUZZ_DIR)/$$t $(FUZZ_DIR)/corpus/$$t -max_total_time=$(FUZZ_SECONDS) -timeout=10 \
+	    -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix=$(FUZZ_DIR)/artifacts/$$t- \
+	    2>&1 | grep -E '^(stat::number_of_executed_units|stat::peak_rss_mb|Done|==[0-9]+==|SUMMARY)' || true; \
+	  if ls $(FUZZ_DIR)/artifacts/$$t-* >/dev/null 2>&1; then echo "$$t: crash, see $(FUZZ_DIR)/artifacts"; exit 1; fi; \
+	done
