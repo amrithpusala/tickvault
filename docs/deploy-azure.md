@@ -7,7 +7,9 @@ specific to Azure. `infra/terraform/` (OCI) is unchanged and still works.
 
 ## Cost estimate
 
-Azure Retail Prices API, East US, Linux pay-as-you-go, checked 2026-12-23, 730 h/month:
+Azure Retail Prices API, East US, Linux pay-as-you-go, checked 2026-12-23, 730 h/month. The
+Students policy forced `denmarkeast`, which has no published B1ms price, so treat this as
+about $3 low (nearby regions are $0.024/h for the VM):
 
 - VM `Standard_B1ms` (x86_64, 1 vCPU, 2 GiB): $0.0207/h = **$15.11**
 - Data disk, Standard HDD 128 GB (S10 tier): **$5.89**
@@ -86,11 +88,14 @@ az provider list --query "[?registrationState=='Registered'].namespace" -o tsv |
 ```
 
 Check that the image still exists and the size is offered in your region. Students subscriptions
-are limited to some regions. If `eastus` is refused, try one of those this command lists:
+carry an "Allowed resource deployment regions" policy (see it with `az policy assignment list`),
+so `eastus` can be refused. On the account used for the first deploy it allowed only
+germanywestcentral, austriaeast, chilecentral, denmarkeast and westus3, and only denmarkeast
+offered B1ms, so `terraform.tfvars` sets `location = "denmarkeast"`. Check yours:
 
 ```sh
 az vm image list --publisher Canonical --offer ubuntu-24_04-lts --sku server --all -o table | tail -3
-az vm list-skus --location eastus --size Standard_B1ms -o table   # empty Restrictions = OK
+az vm list-skus -l <region> --resource-type virtualMachines --query "[?name=='Standard_B1ms'].restrictions" -o json   # [] is not enough: the size must be listed at all
 ```
 
 ## 3. Apply
@@ -130,14 +135,32 @@ Then check the disk is mounted:
 ssh ubuntu@$(terraform output -raw public_ip) 'findmnt /var/lib/tickvault; ls -l /dev/disk/azure/'
 ```
 
-## 5. Grafana
+## 5. Soak run on the VM
+
+`infra/scripts/soak.sh` scrapes the running recorder every 10 s into `runs/<UTC>/metrics.csv`,
+verifies every segment sealed during the run with tv-inspect, and prints per-feed checksum
+checks and failures, gaps, resyncs, reconnects and peak RSS against the 1 GB budget. On the VM
+it attaches to the systemd recorder and runs tv-inspect from the image:
+
+```sh
+rsync -az infra/scripts/soak.sh infra/scripts/soak-report.py ubuntu@<ip>:tickvault-deploy/
+ssh ubuntu@<ip>
+image=$(sed -n 's/^TV_IMAGE=//p' /etc/tickvault/image.env)
+cd ~/tickvault-deploy && TV_RUN_DIR=$HOME/soak-$(date -u +%Y%m%d) \
+  TV_INSPECT="docker run --rm -v /var/lib/tickvault/data:/var/lib/tickvault/data:ro --entrypoint tv-inspect $image" \
+  nohup ./soak.sh 86400 >soak.out 2>&1 &
+```
+
+Locally, `make soak DURATION=1800` starts its own recorder.
+
+## 6. Grafana
 
 ```sh
 $(terraform output -raw grafana_tunnel)   # then open http://localhost:3000
 # user admin, password: ssh ubuntu@<ip> sudo cat /opt/tickvault/monitoring/.env
 ```
 
-## 6. Watching the credit
+## 7. Watching the credit
 
 - Portal > **Education** > Overview: remaining credit and the renewal date.
 - Portal > **Cost Management** > Cost analysis, scoped to the subscription (if your offer
