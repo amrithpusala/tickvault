@@ -1,0 +1,7 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "tickvault-python",
+  "version": "0.1.0",
+  "builtin-baseline": "e4e116f290dc08017df15ff8e200d7e237597c14",
+  "dependencies": ["crc32c", "zlib", "zstd"]
+}

@@ -13,3 +13,10 @@ infra/terraform/.terraform/
 *.tfstate.*
 infra/terraform/terraform.tfvars
 infra/vm/monitoring/.env
+
+# Python bindings: build tree and local venv
+bindings/python/build/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
