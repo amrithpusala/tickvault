@@ -208,6 +208,36 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
 - On macOS the fuzz build links with `/usr/bin/ld`. An older ld earlier on PATH (Anaconda's
   cctools) asserts on LLVM 2x objects.
 
+## 2026-12-23: Azure for Students fallback (infra/azure)
+OCI had no A1 capacity for over a day, so `infra/azure/` is a fallback that can be applied
+instead. It's a bridge of about 3.5 months, not a free home. Full steps are in
+`docs/deploy-azure.md`.
+- Size: `Standard_B1ms` (x86_64, 1 vCPU, 2 GiB), $15.11/month in East US, the cheapest size
+  with 2+ GB. ARM isn't cheaper on Azure (B2pls_v2 is $24.53). The free 12-month sizes all have
+  1 GiB, below the 1 GB recorder cap plus monitoring.
+- Disks: a 128 GB Standard HDD data disk (S10, $5.89) instead of 150 GB, because 150 GB bills
+  at the 256 GB tier (S15, $11.33) and retention peaks around 81 GB. The OS disk is 32 GB
+  Standard HDD (S4, $1.54). The variables only allow these tiers.
+- Total about $28/month including a ~$3.65 Standard static IP and ~$2 of HDD transactions
+  (an estimate, to be checked in Cost analysis), so $100 lasts about 3.5 months. The Students
+  subscription is disabled when the credit runs out, so it can't bill. A subscription budget
+  ($28) emails at 50/80/100% of actual spend and at a 100% forecast. Microsoft's docs disagree on
+  whether budgets work on this offer, so `create_budget` can turn it off.
+- Reuse: the OCI cloud-init is read from `infra/terraform/` and one detail is swapped with
+  `replace()`, the wait for the data disk (`/dev/disk/azure/data/by-lun/0` or
+  `/dev/disk/azure/scsi1/lun0` instead of `/dev/oracleoci/oraclevdb`). A precondition fails the
+  plan if the OCI file changes so the swap no longer matches. The admin user is `ubuntu` as on
+  OCI, so deploy.sh, remote-install.sh, the systemd units, retention and compose are unchanged.
+- CI images are multi-arch from now on, replacing "aarch64 only for now" above. Each
+  architecture builds and tests natively (ubuntu-24.04-arm, ubuntu-24.04), pushes by digest, and
+  a merge job tags one manifest list `sha-<commit>` and `main`. deploy.sh pulls the same tag on
+  OCI and Azure.
+- Network: an NSG with a single inbound rule, TCP 22 from `ssh_ingress_cidr`, on both the subnet
+  and the NIC. Standard public IPs are closed unless an NSG allows traffic.
+- Not run: `terraform apply`. Only `terraform validate` (azurerm 5.16). The image URN, the
+  disk symlink path and budget support on this offer are checked during the deploy (doc steps 2
+  and 4).
+
 ## ROADMAP
 Remaining work, in order. Each item gets its own branch and PR, which merges once CI passes.
 Items marked **(needs owner)** cost money, create or change cloud resources, or make the repo
@@ -227,7 +257,8 @@ public, so they wait for the owner's go-ahead.
    allow SIMD prefix sums, and a vectorized filter and aggregate. Keep the size goal.
 5. **Encoding speed** (about 25% slower than Phase 3). Estimate keyframe size from level counts
    instead of encoding every group's full book.
-6. **(needs owner)** Deploy to OCI with `infra/` (terraform apply, deploy.sh), then a 24 h soak
-   on the VM with `make soak`.
+6. **(needs owner)** Deploy with `infra/` (terraform apply, deploy.sh), then a 24 h soak on the
+   VM with `make soak`. Use OCI (`infra/terraform`) when A1 capacity is back, or the Azure for
+   Students fallback (`infra/azure`, `docs/deploy-azure.md`, about $28/month, ~3.5 months).
 7. **(needs owner)** Make the repository public. The owner decides first whether to keep the
    commit author email in history (rewriting it needs a force-push).

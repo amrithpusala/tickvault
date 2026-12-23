@@ -1,5 +1,8 @@
 # Deploying TickVault on OCI Always Free
 
+If OCI has no A1 capacity, see [docs/deploy-azure.md](../docs/deploy-azure.md) for the Azure for
+Students fallback (`infra/azure/`).
+
 One Ampere A1 VM records the six default feeds 24/7. Prometheus, Grafana and node_exporter
 run in Docker on the same VM. Only SSH is reachable from outside.
 
@@ -36,7 +39,7 @@ cp terraform.tfvars.example terraform.tfvars   # fill in region, tenancy, your I
 terraform init
 terraform plan                                  # read it: only the 7 resources above (+2 adopted defaults)
 terraform apply
-# 2. Push to main and wait for CI's "release image (aarch64)" job (it pushes
+# 2. Push to main and wait for CI's "release image (multi-arch manifest)" job (it pushes
 #    ghcr.io/amrithpusala/tickvault:sha-<commit>). Then install it; the first time, pass a classic
 #    PAT with only read:packages, because the package is private like the repo:
 GHCR_TOKEN=ghp_xxx ../scripts/deploy.sh ubuntu@$(terraform output -raw public_ip)
