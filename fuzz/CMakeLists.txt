@@ -22,7 +22,7 @@ project(tickvault_fuzz LANGUAGES CXX)
 
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   message(FATAL_ERROR "libFuzzer needs LLVM clang (found ${CMAKE_CXX_COMPILER_ID}); "
-                      "set CXX, e.g. CXX=$(brew --prefix llvm)/bin/clang++ or clang++-18")
+                      "set CXX, e.g. CXX=$(brew --prefix llvm)/bin/clang++ or clang++-20")
 endif()
 
 set(CMAKE_CXX_STANDARD 23)

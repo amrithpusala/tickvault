@@ -192,3 +192,18 @@ Measured on the 30-minute recording (3,185,578 events) on the same laptop as Pha
   unattended, because the baseline stopped to ask for permission that can't be given headless.
 - Open: the baseline sandbox doesn't stop filesystem reads (5 of 100 runs found the repo). A
   stricter run would use Claude Code's sandbox settings or a container with only the data.
+
+## 2026-12-23: Fuzzing with libFuzzer, Phase 5
+- Targets: the event codec, the segment reader, the `.tvc` reader (footer, chunks, snapshot
+  chain, `book_at`) and the int column decoder, built with ASan and UBSan. Each checks a
+  property, not just survival: accepted codec input re-encodes to the same bytes, segment
+  byte accounting adds up, books stay sorted, and columns round-trip.
+- A standalone CMake project (`fuzz/`) with its own vcpkg manifest, for the same reason as
+  the bindings: a compiler change must not rebuild the main build's packages.
+- CI fuzzes with clang 20 from Ubuntu 24.04's updates. Clang 18 can't compile `std::expected`
+  against libstdc++ 13, because libstdc++ only enables `<expected>` when `__cpp_concepts` is
+  at least 202002L, which clang reaches in version 19. So the "Clang 17+" floor in CLAUDE.md
+  holds only with libc++. With libstdc++ (GCC 13's, as on Ubuntu 24.04), Clang 19+ is needed.
+  The main build uses GCC 13, so this matters only for clang builds on Linux.
+- On macOS the fuzz build links with `/usr/bin/ld`. An older ld earlier on PATH (Anaconda's
+  cctools) asserts on LLVM 2x objects.

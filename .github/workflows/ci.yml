@@ -129,15 +129,15 @@ jobs:
     name: fuzz (libFuzzer, 60 s per target)
     runs-on: ubuntu-24.04
     env:
-      CC: clang-18
-      CXX: clang++-18
+      CC: clang-20
+      CXX: clang++-20
       VCPKG_FORCE_SYSTEM_BINARIES: 1
     steps:
       - uses: actions/checkout@v4
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang-18 libclang-rt-18-dev \
+          sudo apt-get install -y --no-install-recommends ninja-build clang-20 libclang-rt-20-dev \
             pkg-config curl zip unzip tar
       - name: Restore vcpkg binary cache
         uses: actions/cache@v4
@@ -152,7 +152,7 @@ jobs:
           git -C "$VCPKG_ROOT" checkout "$VCPKG_COMMIT"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
       - name: Fuzz
-        run: make fuzz-run FUZZ_CXX=clang++-18 FUZZ_SECONDS=60
+        run: make fuzz-run FUZZ_CXX=clang++-20 FUZZ_SECONDS=60
       - name: Upload crashes
         if: failure()
         uses: actions/upload-artifact@v4
