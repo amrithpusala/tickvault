@@ -244,7 +244,7 @@ Items marked **(needs owner)** cost money, create or change cloud resources, or 
 public, so they wait for the owner's go-ahead.
 
 1. ~~Phase 5 polish: README, libFuzzer targets, security pass~~ (PR #4)
-2. ~~`book_at` p99 under 1 ms~~ Done as far as it goes (PR #7): p99 is 0.23-0.89 ms on every feed
+2. ~~`book_at` p99 under 1 ms~~ Done as far as it goes (PR #8): p99 is 0.23-0.89 ms on every feed
    on a quiet machine, but Coinbase BTC-USD can still pass 1 ms when the machine is busy.
    Further gains need a faster keyframe decode (zstd plus varint decode, about 45% of a
    37k-level query), which means a format change: see item 4.
