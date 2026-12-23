@@ -244,10 +244,10 @@ Items marked **(needs owner)** cost money, create or change cloud resources, or 
 public, so they wait for the owner's go-ahead.
 
 1. ~~Phase 5 polish: README, libFuzzer targets, security pass~~ (PR #4)
-2. **`book_at` p99 under 1 ms on every run.** The default layout reached 1.34 ms on Coinbase
-   BTC-USD in 1 of 4 runs. Profile the tail. Then cap the number of diffs a query merges
-   (periodic checkpoint diffs against the keyframe) or decode the keyframe and diffs in
-   parallel. Report p99 over many runs, not one.
+2. ~~`book_at` p99 under 1 ms~~ Done as far as it goes (PR #7): p99 is 0.23-0.89 ms on every feed
+   on a quiet machine, but Coinbase BTC-USD can still pass 1 ms when the machine is busy.
+   Further gains need a faster keyframe decode (zstd plus varint decode, about 45% of a
+   37k-level query), which means a format change: see item 4.
 3. **`make soak`** (follow-up 1, 2026-12-21). Starts the recorder for DURATION, scrapes
    `:9100/metrics` every 10 s into `runs/<ts>/metrics.csv`, then runs tv-inspect. It prints
    checksum checks and failures, gaps, resyncs and reconnects per feed, plus peak RSS against
@@ -262,3 +262,18 @@ public, so they wait for the owner's go-ahead.
    Students fallback (`infra/azure`, `docs/deploy-azure.md`, about $28/month, ~3.5 months).
 7. **(needs owner)** Make the repository public. The owner decides first whether to keep the
    commit author email in history (rewriting it needs a force-push).
+
+## 2026-12-23: book_at tail latency, ROADMAP item 2
+Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
+- **The earlier 1.34 ms was mostly the machine.** The six runs before this change had a Coinbase
+  BTC-USD p99 of 0.91-1.78 ms with the load average near 4 (a browser and other work running);
+  the same code on a quiet machine gave 0.93, 0.94 and 0.93 ms. Judge p99 on a quiet machine.
+- **Tried and dropped:** reusing the snapshot decoder's two level buffers across calls. No
+  change (p99 0.92 vs 0.93 ms): the allocator already reuses those blocks.
+- **Kept:** a query rewrote the whole book three times: the keyframe decode, the diff merge, and
+  the replay of the group's events up to t. The replay is now collapsed into one more diff and
+  merged with the rest, so it's two. Coinbase BTC-USD p50 0.67 -> 0.61 ms, p99 0.93 -> 0.88 ms
+  (three runs: 0.89, 0.87, 0.88). Other feeds, p99: Coinbase ETH 0.58-0.70, Kraken 0.23-0.37,
+  OKX 0.34-0.38 ms. A property test checks the merged path against replaying the events one by one.
+- **What remains:** keyframe decode is 276 us of the 610 us median on a 37.5k-level book, mostly
+  zstd and varint decode. Checkpointing diffs would not help: a query merges about 7 diffs, 118 us.
