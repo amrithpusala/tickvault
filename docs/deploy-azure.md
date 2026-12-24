@@ -146,8 +146,8 @@ it attaches to the systemd recorder and runs tv-inspect from the image:
 rsync -az infra/scripts/soak.sh infra/scripts/soak-report.py ubuntu@<ip>:tickvault-deploy/
 ssh ubuntu@<ip>
 image=$(sed -n 's/^TV_IMAGE=//p' /etc/tickvault/image.env)
-cd ~/tickvault-deploy && TV_RUN_DIR=$HOME/soak-$(date -u +%Y%m%d) \
-  TV_INSPECT="docker run --rm -v /var/lib/tickvault/data:/var/lib/tickvault/data:ro --entrypoint tv-inspect $image" \
+cd ~/tickvault-deploy && run=$HOME/soak-$(date -u +%Y%m%d); TV_RUN_DIR=$run \
+  TV_INSPECT="sudo docker run --rm -v /var/lib/tickvault/data:/var/lib/tickvault/data:ro -v $run:$run --entrypoint tv-inspect $image" \
   nohup ./soak.sh 86400 >soak.out 2>&1 &
 ```
 

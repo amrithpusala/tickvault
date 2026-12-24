@@ -13,7 +13,8 @@
 #                   writes into runs/<UTC>/data instead.
 #   TV_INSPECT      command that runs tv-inspect, default "tv-inspect". On the VM:
 #                   TV_INSPECT="docker run --rm -v /var/lib/tickvault/data:/var/lib/tickvault/data:ro \
-#                     --entrypoint tv-inspect <image>"
+#                     -v $TV_RUN_DIR:$TV_RUN_DIR --entrypoint tv-inspect <image>"   # run dir holds the decompressed copy
+#   TV_ZSTD         zstd command used to decompress .seg.zst before tv-inspect, default "zstd"
 #   TV_RUN_DIR      output directory, default runs/<UTC timestamp>
 #   TV_SOAK_INTERVAL scrape interval in seconds, default 10
 # The exit status is 1 if there was a checksum failure, a dropped item, a failed segment or
@@ -26,8 +27,10 @@ url=${TV_METRICS_URL:-http://127.0.0.1:9100/metrics}
 interval=${TV_SOAK_INTERVAL:-10}
 run=${TV_RUN_DIR:-runs/$(date -u +%Y%m%dT%H%M%SZ)}
 inspect=${TV_INSPECT:-tv-inspect}
+zstd=${TV_ZSTD:-zstd}
 budget=$((1 << 30))
 mkdir -p "$run"
+run=$(cd "$run" && pwd)   # absolute: a docker TV_INSPECT must mount it
 csv=$run/metrics.csv
 printf 'timestamp,metric,labels,value\n' >"$csv"
 
@@ -81,11 +84,25 @@ while IFS= read -r -d '' f; do
   hour=$(basename "$f" | cut -c1-2)
   [[ "${day}T${hour}" < "$cur" ]] || continue
   checked=$((checked + 1))
+  # tv-inspect reads .seg only: decompress a .seg.zst (retention's output) first, as tv-retention does.
+  target=$f
+  if [[ $f == *.seg.zst ]]; then
+    target=$run/check.seg
+    if ! "$zstd" -q -d -f "$f" -o "$target" 2>>"$run/inspect.log"; then
+      rm -f "$target"
+      echo "FAIL: $f (zstd)" | tee -a "$run/inspect.log"
+      fails=$((fails + 1))
+      continue
+    fi
+  fi
   # shellcheck disable=SC2086
-  if ! $inspect "$f" >>"$run/inspect.log" 2>&1; then
+  if $inspect "$target" >>"$run/inspect.log" 2>&1; then
+    :
+  else
     echo "FAIL: $f" | tee -a "$run/inspect.log"
     fails=$((fails + 1))
   fi
+  [[ $target != "$f" ]] && rm -f "$target"
 done < <(find "$data" -type f \( -name '*.seg' -o -name '*.seg.zst' \) -newer "$start_marker" -print0 2>/dev/null)
 echo "tv-inspect: $checked segments sealed during the run, $fails failed" | tee "$run/summary.txt"
 
