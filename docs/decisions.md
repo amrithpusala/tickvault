@@ -259,8 +259,8 @@ public, so they wait for the owner's go-ahead.
 4. ~~Single-thread whole-file scans~~ Done (PR #10): faster than DuckDB's Parquet on all six feeds
    in the latest `make eval`, by 1.02-1.45x. What's left is zstd decompression (about half the
    time), which needs a format change that conflicts with the size goal.
-5. **Encoding speed** (about 25% slower than Phase 3). Estimate keyframe size from level counts
-   instead of encoding every group's full book.
+5. ~~Encoding speed~~ Done (PR #11): Coinbase BTC 3.0 -> 4.6M events/s, output byte-identical.
+   The rest is the adaptive per-chunk search, which is what keeps the files small.
 6. **(needs owner)** Deploy with `infra/` (terraform apply, deploy.sh), then a 24 h soak on the
    VM with `make soak`. Use OCI (`infra/terraform`) when A1 capacity is back, or the Azure for
    Students fallback (`infra/azure`, `docs/deploy-azure.md`, about $28/month, ~3.5 months).
@@ -302,3 +302,20 @@ standalone, with the load average near 3.6. Both reports are in `docs/results/`.
 Not done: lighter compression of the hot columns. Stored sizes versus raw are 0.68-0.71 for the
 recv_ts, price and size chunks, so storing them uncompressed would grow the file about 40%,
 against the goal of being smaller than Parquet. The scan is now mostly zstd.
+
+## 2026-12-24: Encode speed, ROADMAP item 5
+`Writer::start_group` encoded a full snapshot of the book for every group only to compare its
+size with the diff. A full snapshot takes at least a byte per level (two columns, each value at
+least half a byte), so when the diff is smaller than the level count the full book can't win and
+isn't encoded. The decision rule is unchanged, so the output is too: the converted files are
+byte-identical (sha256) to the old writer's for all six feeds in the default and archive layouts
+(19,089,830 and 17,499,148 bytes). A property test checks the bound on every keyframe.
+
+Encode throughput, benchmark median of 7, two rounds averaged, M events/s, before -> after:
+Coinbase BTC 3.00 -> 4.58, Coinbase ETH 4.10 -> 4.98, Kraken BTC 3.70 -> 4.11, Kraken ETH
+3.64 -> 3.92, OKX BTC 5.17 -> 5.59, OKX ETH 4.92 -> 5.31. The gain follows book size: the 37.5k-
+level Coinbase book was the expensive one to encode every group.
+
+Not done: the rest of the gap to Phase 3 (4.5-7.2M) is the adaptive search that tries each
+candidate encoding on every int chunk and zstd-compresses each. It is what gets the files below
+Parquet's size, so it stays.
