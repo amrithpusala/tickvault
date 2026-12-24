@@ -423,31 +423,54 @@ std::expected<ScanResult, std::string> scan_once(const fs::path& p, std::int64_t
   if (!r) {
     return std::unexpected(r.error().message());
   }
-  std::vector<std::size_t> groups;
+  // Groups the footer's min/max prove lie wholly inside the range need no recv_ts column and
+  // no per-row test; only the groups straddling t0 or t1 do.
+  std::vector<std::size_t> whole;
+  std::vector<std::size_t> edge;
   for (std::size_t g = 0; g < r->groups().size(); ++g) {
     const auto& info = r->groups()[g];
-    if (info.max_ts >= t0 && info.min_ts <= t1) {
-      groups.push_back(g);  // not pruned by the footer's min/max
+    if (info.min_ts >= t0 && info.max_ts <= t1) {
+      whole.push_back(g);
+    } else if (info.max_ts >= t0 && info.min_ts <= t1) {
+      edge.push_back(g);  // not pruned by the footer's min/max
     }
   }
-  std::vector<ScanResult> part(tv::fmt::scan_workers(groups.size(), threads));
-  const auto groups_info = r->groups();
-  const auto res = tv::fmt::for_each_group(
-      *r, groups, tv::fmt::cols::kRecvTs | tv::fmt::cols::kPrice | tv::fmt::cols::kSize, threads,
-      [&](unsigned worker, std::size_t g, const tv::fmt::GroupColumns& cols) {
-        ScanResult& s = part[worker];
-        const auto& info = groups_info[g];
-        const bool whole = info.min_ts >= t0 && info.max_ts <= t1;
-        for (std::size_t i = 0; i < cols.rows; ++i) {
-          if (whole || (cols.recv_ts[i] >= t0 && cols.recv_ts[i] <= t1)) {
-            ++s.count;
-            s.sum_size += cols.size[i];
-            s.min_price = std::min(s.min_price, cols.price[i]);
-            s.max_price = std::max(s.max_price, cols.price[i]);
-          }
-        }
-      });
-  if (!res) {
+  std::vector<ScanResult> part(std::max(tv::fmt::scan_workers(whole.size(), threads),
+                                        tv::fmt::scan_workers(edge.size(), threads)));
+  if (const auto res = tv::fmt::for_each_group(
+          *r, whole, tv::fmt::cols::kPrice | tv::fmt::cols::kSize, threads,
+          [&](unsigned worker, std::size_t /*g*/, const tv::fmt::GroupColumns& cols) {
+            ScanResult& s = part[worker];
+            std::int64_t sum = 0;
+            std::int64_t lo = s.min_price;
+            std::int64_t hi = s.max_price;
+            for (std::size_t i = 0; i < cols.rows; ++i) {
+              sum += cols.size[i];
+              lo = std::min(lo, cols.price[i]);
+              hi = std::max(hi, cols.price[i]);
+            }
+            s.count += cols.rows;
+            s.sum_size += sum;
+            s.min_price = lo;
+            s.max_price = hi;
+          });
+      !res) {
+    return std::unexpected(res.error().message());
+  }
+  if (const auto res = tv::fmt::for_each_group(
+          *r, edge, tv::fmt::cols::kRecvTs | tv::fmt::cols::kPrice | tv::fmt::cols::kSize, threads,
+          [&](unsigned worker, std::size_t /*g*/, const tv::fmt::GroupColumns& cols) {
+            ScanResult& s = part[worker];
+            for (std::size_t i = 0; i < cols.rows; ++i) {
+              if (cols.recv_ts[i] >= t0 && cols.recv_ts[i] <= t1) {
+                ++s.count;
+                s.sum_size += cols.size[i];
+                s.min_price = std::min(s.min_price, cols.price[i]);
+                s.max_price = std::max(s.max_price, cols.price[i]);
+              }
+            }
+          });
+      !res) {
     return std::unexpected(res.error().message());
   }
   ScanResult s;
