@@ -4,6 +4,8 @@ set -euo pipefail
 image=${1:?image}
 vm=$HOME/tickvault-deploy/vm
 
+# cloud-init waits 10 min for the data volume; if it was attached later, set it up now.
+mountpoint -q /var/lib/tickvault || sudo /usr/local/sbin/tv-setup-data-volume
 mountpoint -q /var/lib/tickvault || { echo "data volume not mounted at /var/lib/tickvault" >&2; exit 1; }
 
 echo "==> pulling $image"
