@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: make lint
+      - name: soak.sh test (fake metrics and segments)
+        run: make soak-test
 
   secrets:
     name: secret scan (gitleaks, full history)

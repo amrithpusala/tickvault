@@ -3,7 +3,7 @@ export VCPKG_ROOT ?= $(HOME)/vcpkg
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
-.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak \
+.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test \
         python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
@@ -47,6 +47,9 @@ KRAKEN_PRECISION ?= BTC/USD=1:8 ETH/USD=2:8
 DURATION ?= 1800
 soak: release
 	TV_SOAK_START=1 TV_INSPECT=./build/release/apps/tv-recorder/tv-inspect infra/scripts/soak.sh $(DURATION)
+
+soak-test:
+	infra/scripts/test-soak.sh
 
 check-data:
 	@test -d "$(DATA)/events" || { echo "no $(DATA)/events: run with DATA=<recorder data dir>"; exit 1; }
