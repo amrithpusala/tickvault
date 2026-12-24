@@ -103,6 +103,13 @@ void check_round_trip(const std::vector<BookEvent>& events, Exchange ex) {
     const auto kind = r->read_snapshot(g, full, diff);
     RC_ASSERT(kind.has_value());
     RC_ASSERT((*kind == tv::fmt::SnapshotKind::kFull) == (info.keyframe == g));
+    if (*kind == tv::fmt::SnapshotKind::kFull) {
+      // The writer skips encoding a full book when the diff is smaller than its level count,
+      // which holds only because a full snapshot takes at least a byte per level.
+      std::vector<std::uint8_t> raw;
+      RC_ASSERT(r->read_chunk(g, tv::fmt::Chunk::kSnapshot, raw).has_value());
+      RC_ASSERT(raw.size() >= full.bid_count() + full.ask_count());
+    }
     RC_ASSERT(info.keyframe == g ||
               info.first_row - r->groups()[info.keyframe].first_row < opts.keyframe_rows);
     // With a tail, the same call also replays the group's leading events (up to the first

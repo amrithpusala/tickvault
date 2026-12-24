@@ -248,16 +248,25 @@ struct Writer::Impl {
     // a full snapshot (a keyframe) otherwise, and every keyframe_rows rows.
     const std::size_t index = footer.groups.size();
     snapshot.clear();
-    detail::encode_full_snapshot(book, snapshot);
     bool full =
         !have_keyframe || !diff_valid || group.first_row - keyframe_row >= options.keyframe_rows;
     if (!full) {
       diff_raw.clear();
       detail::encode_diff_snapshot(pending_diff, diff_raw);
-      full = diff_raw.size() >= snapshot.size();
-      if (!full) {
+      // A full snapshot takes at least a byte per level (a column value takes at least half a
+      // byte, and there are two columns), so a diff smaller than the level count wins without
+      // encoding the book: the big Coinbase books are the expensive ones to encode.
+      if (diff_raw.size() < book.bid_count() + book.ask_count()) {
         snapshot.swap(diff_raw);
+      } else {
+        detail::encode_full_snapshot(book, snapshot);
+        full = diff_raw.size() >= snapshot.size();
+        if (!full) {
+          snapshot.swap(diff_raw);
+        }
       }
+    } else {
+      detail::encode_full_snapshot(book, snapshot);
     }
     if (full) {
       have_keyframe = true;
