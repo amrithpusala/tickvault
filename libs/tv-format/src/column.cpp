@@ -178,11 +178,16 @@ void inverse(IntEncoding enc, std::int64_t scale, std::span<const std::uint8_t> 
       return;
     }
     case IntEncoding::kDeltaByKey: {
-      std::array<std::int64_t, 2> prev{};
+      // Both running sums stay in registers and the side picks one with a mask; a table of two
+      // sums in memory makes every row wait on the previous row's store.
+      std::uint64_t sum0 = 0;
+      std::uint64_t sum1 = 0;
       for (std::size_t i = 0; i < out.size(); ++i) {
-        std::int64_t& p = prev[keys[i] & 1U];
-        p = wrap_add(p, out[i]);
-        out[i] = p;
+        const std::uint64_t mask = ~std::uint64_t{0} + (keys[i] & 1U);  // all ones for side 0
+        const auto v = static_cast<std::uint64_t>(out[i]);
+        sum0 += v & mask;
+        sum1 += v & ~mask;
+        out[i] = static_cast<std::int64_t>((sum0 & mask) | (sum1 & ~mask));
       }
       return;
     }
