@@ -256,9 +256,9 @@ public, so they wait for the owner's go-ahead.
    `:9100/metrics` every 10 s into `runs/<ts>/metrics.csv`, then runs tv-inspect. It prints
    checksum checks and failures, gaps, resyncs and reconnects per feed, plus peak RSS against
    the 1 GB budget. Run once locally (30 min) and commit the report.
-4. **Single-thread whole-file scans.** DuckDB is up to 1.5x faster on 5 of 6 feeds; zstd is
-   about 49% of the time. Try lighter compression on the hot columns, per-side columns that
-   allow SIMD prefix sums, and a vectorized filter and aggregate. Keep the size goal.
+4. ~~Single-thread whole-file scans~~ Done (PR #10): faster than DuckDB's Parquet on all six feeds
+   in the latest `make eval`, by 1.02-1.45x. What's left is zstd decompression (about half the
+   time), which needs a format change that conflicts with the size goal.
 5. **Encoding speed** (about 25% slower than Phase 3). Estimate keyframe size from level counts
    instead of encoding every group's full book.
 6. **(needs owner)** Deploy with `infra/` (terraform apply, deploy.sh), then a 24 h soak on the
@@ -281,3 +281,24 @@ Re-measured full-depth `book_at` on the 30-minute recording (5000 random timesta
   OKX 0.34-0.38 ms. A property test checks the merged path against replaying the events one by one.
 - **What remains:** keyframe decode is 276 us of the 610 us median on a 37.5k-level book, mostly
   zstd and varint decode. Checkpointing diffs would not help: a query merges about 7 diffs, 118 us.
+
+## 2026-12-24: Single-thread scans, ROADMAP item 4
+Whole-file scan, 1 thread, median of 30 on the 30-minute recording (Coinbase BTC / ETH, Kraken
+BTC / ETH, OKX BTC / ETH, ms):
+- before: 7.27 / 7.08 / 9.23 / 7.01 / 5.53 / 3.54
+- skip `recv_ts` and the per-row filter for groups wholly inside the range: 5.28 / 5.61 / 7.18 /
+  5.45 / 4.02 / 2.59. The footer's min/max prove which groups need no filter; only the groups
+  straddling t0 or t1 decode `recv_ts`.
+- delta-by-side prefix sums with both running sums in registers instead of a two-element array
+  (each row waited on the previous store): 5.17 / 4.72 / 6.18 / 4.65 / 3.58 / 2.32.
+Results are identical to the old binary on 42 checks (6 feeds x 7 ranges: whole file, minutes,
+straddling, empty), and `tv-col verify` still passes (681,444 Kraken CRC32 ok, 0 bad).
+
+`make eval` against DuckDB (whole file, 1 thread, TickVault vs the faster Parquet file): in the
+second run, faster on all six feeds, by 1.45x (Coinbase BTC), 1.04x, 1.09x, 1.02x (Kraken ETH,
+noise-level), 1.36x, 1.22x. In the first run, 5 of 6: OKX BTC read 7.0 ms there against 3.7 ms
+standalone, with the load average near 3.6. Both reports are in `docs/results/`.
+
+Not done: lighter compression of the hot columns. Stored sizes versus raw are 0.68-0.71 for the
+recv_ts, price and size chunks, so storing them uncompressed would grow the file about 40%,
+against the goal of being smaller than Parquet. The scan is now mostly zstd.
