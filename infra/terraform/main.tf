@@ -138,8 +138,10 @@ resource "oci_core_instance" "tv" {
 # ---------- Data volume (survives VM replacement) ----------
 
 resource "oci_core_volume" "data" {
-  compartment_id      = local.compartment_id
-  availability_domain = local.ad_name
+  compartment_id = local.compartment_id
+  # Always the VM's AD: a volume only attaches to an instance in its own AD, and A1 capacity
+  # decides where the VM lands.
+  availability_domain = oci_core_instance.tv.availability_domain
   display_name        = "tickvault-data"
   size_in_gbs         = var.data_volume_gb
   vpus_per_gb         = local.vpus_balanced
