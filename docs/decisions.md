@@ -264,8 +264,10 @@ public, so they wait for the owner's go-ahead.
 6. **(needs owner)** Deploy with `infra/` (terraform apply, deploy.sh), then a 24 h soak on the
    VM with `make soak`. Use OCI (`infra/terraform`) when A1 capacity is back, or the Azure for
    Students fallback (`infra/azure`, `docs/deploy-azure.md`, about $28/month, ~3.5 months).
-7. **(needs owner)** Make the repository public. The owner decides first whether to keep the
-   commit author email in history (rewriting it needs a force-push).
+7. ~~Make the repository public~~ Done (2026-12-24). The owner chose not to rewrite history, so
+   the commit author email stays. Before the switch: gitleaks over all 135 commits found nothing,
+   and no tfvars, state, key or `.oci` file is tracked (only `*.tfvars.example`). CI ran green
+   on main afterwards. Earlier push runs had failed to start on the private repo's billing limit.
 
 ## 2026-12-23: book_at tail latency, ROADMAP item 2
 Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
