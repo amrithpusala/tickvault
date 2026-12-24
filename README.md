@@ -55,7 +55,7 @@ All numbers come from the 30-minute recording of 2026-12-21 (6 feeds, 3,185,578 
 | Integrity: 0 checksum failures | 0 of 681,444 Kraken CRC32 checks failed; 0 of 34,406 OKX seq links broke; no gaps, resyncs or reconnects | [Phase 1](#phase-1-results-local-2026-12-21), [format eval](docs/results/format-eval-20261222T231545Z.md) |
 | Smaller than Parquet+zstd | 5.99 bytes/event (archive layout: 5.49) vs 7.69 (Parquet default) | [format eval](docs/results/format-eval-20261222T231545Z.md), [second run](docs/results/format-eval-20261222T230424Z.md) |
 | `book_at` < 1 ms p99 | 0.23-0.89 ms at full depth on a quiet machine (3 runs of 5000 queries). Coinbase BTC-USD (37.5k levels) is the slowest at 0.87-0.89 ms and passed 1 ms (1.4-1.8 ms) in runs made while the machine was busy | [decisions](docs/decisions.md#2026-12-23-book_at-tail-latency-roadmap-item-2) |
-| Time-range scans | 1-min and 10-min ranges: 1.15-11x faster than DuckDB. Whole file: 1.2-2.5x faster on 10 threads; on 1 thread DuckDB wins 5 of 6 feeds | [format eval](docs/results/format-eval-20261222T231545Z.md) |
+| Time-range scans | One thread, vs the faster Parquet file in DuckDB: 1-min ranges 4.1-5.9x faster, 10-min 1.7-2.7x, whole file 1.02-1.45x (Kraken ETH, 1.02x, is within noise). Ten threads, whole file: 1.7-2.4x faster | [format eval](docs/results/format-eval-20261224T150325Z.md), [first run](docs/results/format-eval-20261224T150245Z.md) |
 | Recorder under 1 GB RSS | 76 MB (60 s smoke run) | [Phase 1](#phase-1-results-local-2026-12-21) |
 | Agents answer from the history | MCP 100/100; baseline without MCP **34/100** (sandbox-leak runs excluded) | [MCP eval](docs/results/mcp-eval-2026-12-23.md) |
 
@@ -228,16 +228,12 @@ Ranges cover both eval runs (`runs/<time>/eval/results.md`). Decoding every colu
 
 Later (2026-12-23): folding the replay into the diff merge took full-depth Coinbase BTC `book_at` to p50 0.61 ms and p99 0.87-0.89 ms on a quiet machine ([details](docs/decisions.md#2026-12-23-book_at-tail-latency-roadmap-item-2)).
 
+Later (2026-12-24): whole-file single-thread scans got 20-33% faster (a group wholly inside the range skips the `recv_ts` column and the per-row filter; the delta-by-side prefix sums keep their running sums in registers). Median of two `make eval` runs, TickVault vs the faster Parquet file: faster on all six feeds, by 1.02-1.45x in the second run. In the first run OKX BTC read 7.0 ms against its 3.7 ms standalone (the machine was busy), so TickVault won 5 of 6 there ([second run](docs/results/format-eval-20261224T150325Z.md), [first run](docs/results/format-eval-20261224T150245Z.md), [details](docs/decisions.md#2026-12-24-single-thread-scans-roadmap-item-4)).
+
 **What still misses:**
 - **Size and latency at once on Coinbase BTC.** The default layout keeps full-depth `book_at` near 1 ms, but Coinbase BTC is 22% larger than Parquet. The archive layout is 8% smaller than Parquet, but its full-depth p99 is 2.3 ms. Between the two, latency grows with the number of diffs a query merges. Decoding the keyframe and the diffs in parallel would bring the archive layout's latency down. So would checkpoint diffs against the keyframe every few groups, which would cap how many diffs a query merges.
 - **Coinbase BTC p99 in the default layout** exceeded 1 ms in 1 of 4 runs (1.34 ms). Its p50 is 0.65 ms.
-- **Single-thread whole-file scans.** DuckDB is still faster on 5 of 6 feeds, by up to 1.5x. Integer decoding isn't the bottleneck any more. A profile of the slowest feed shows:
-  - zstd decompression: about 49%
-  - the serial delta-by-side prefix sums: 15%
-  - the per-row aggregation loop: 14%
-  - stream decoding: 14%
-
-  Lighter compression on the hot columns would help, as would separate per-side price and size columns that allow SIMD prefix sums, and a vectorized filter and aggregate.
+- **Single-thread whole-file scans** now beat DuckDB on all six feeds in the latest run, but the margin on Kraken ETH is only 2% (see "Later" above). The remaining time is zstd decompression (about half). Cutting it means a format change: storing the hot columns uncompressed would grow them by about 40%, and the size goal wins.
 - **Encoding is about 25% slower.** The writer encodes every group's full book just to compare its size with the diff. Estimating the size from level counts first would avoid most of that work.
 
 ## Python bindings (Phase 4)
