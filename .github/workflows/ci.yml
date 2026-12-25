@@ -20,6 +20,8 @@ jobs:
       - run: make lint
       - name: soak.sh test (fake metrics and segments)
         run: make soak-test
+      - name: sync-from-vm.sh test (stubbed ssh and rsync)
+        run: make sync-test
 
   secrets:
     name: secret scan (gitleaks, full history)

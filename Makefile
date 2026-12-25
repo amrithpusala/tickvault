@@ -3,7 +3,7 @@ export VCPKG_ROOT ?= $(HOME)/vcpkg
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
-.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test \
+.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test sync-test \
         python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
@@ -50,6 +50,9 @@ soak: release
 
 soak-test:
 	infra/scripts/test-soak.sh
+
+sync-test:
+	infra/scripts/test-sync.sh
 
 check-data:
 	@test -d "$(DATA)/events" || { echo "no $(DATA)/events: run with DATA=<recorder data dir>"; exit 1; }
