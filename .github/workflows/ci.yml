@@ -22,6 +22,8 @@ jobs:
         run: make soak-test
       - name: sync-from-vm.sh test (stubbed ssh and rsync)
         run: make sync-test
+      - name: tv-stats.py test (stubbed ssh)
+        run: make stats-test
 
   secrets:
     name: secret scan (gitleaks, full history)
