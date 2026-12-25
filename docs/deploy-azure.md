@@ -170,6 +170,11 @@ roughly 2 GB a day). It is read-only on the VM: one `find` and an rsync pull, no
 - `infra/launchd/dev.tickvault.sync.plist` runs it daily at 11:30. Copy it to
   `~/Library/LaunchAgents/` and `launchctl load` it yourself; nothing loads it for you.
 
+`infra/scripts/tv-stats.py` prints totals from the VM's Prometheus over ssh (GET queries only):
+book updates, feed uptime %, Kraken checksums checked and failed, gaps and dropped items, over
+`--window` (default 30d). It reads Prometheus, so the totals survive recorder restarts.
+Example: `TV_SYNC_HOST=ubuntu@<vm-ip> infra/scripts/tv-stats.py --window 7d`.
+
 ## 6. Grafana
 
 ```sh
