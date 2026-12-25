@@ -343,3 +343,9 @@ Parquet's size, so it stays.
 - **Egress.** A monthly counter in `~/tickvault-data/.sync-state` stops at 80 GB, under Azure's
   100 GB free. Read-only on the VM: nothing is written, deleted or restarted there.
 - The VM address is read from `~/.config/tickvault/sync.env` so it stays out of this public repo.
+
+## 2026-12-25: The image package is public, so deploys need no token
+`ghcr.io/amrithpusala/tickvault` was made public (anonymous pull of `main` returns both the arm64
+and amd64 manifests). `deploy.sh` no longer needs `GHCR_TOKEN`; it still logs in on the VM when
+the variable is set, for a private fork. The earlier read-only token was revoked, and the stale
+`docker login` on the Azure VM was removed with `docker logout ghcr.io` (nothing else changed there).

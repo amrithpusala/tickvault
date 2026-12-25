@@ -40,9 +40,9 @@ terraform init
 terraform plan                                  # read it: only the 7 resources above (+2 adopted defaults)
 terraform apply
 # 2. Push to main and wait for CI's "release image (multi-arch manifest)" job (it pushes
-#    ghcr.io/amrithpusala/tickvault:sha-<commit>). Then install it; the first time, pass a classic
-#    PAT with only read:packages, because the package is private like the repo:
-GHCR_TOKEN=ghp_xxx ../scripts/deploy.sh ubuntu@$(terraform output -raw public_ip)
+#    ghcr.io/amrithpusala/tickvault:sha-<commit>). Then install it. The package is public, so no
+#    token is needed (a private fork sets GHCR_TOKEN to a PAT with only read:packages):
+../scripts/deploy.sh ubuntu@$(terraform output -raw public_ip)
 # 3. Grafana: run this, open http://localhost:3000 (user admin, password from `sudo cat /opt/tickvault/monitoring/.env`)
 $(terraform output -raw grafana_tunnel)
 ```

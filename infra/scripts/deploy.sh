@@ -4,8 +4,8 @@
 # The tag defaults to sha-<local HEAD>, which CI publishes after HEAD is pushed to main and
 # its tests pass. Safe to re-run: data and the Grafana password are kept.
 #
-# The package is private (the repo is). For the first deploy, or when the token changes, set
-# GHCR_TOKEN to a classic PAT with only read:packages; it is stored in the VM's docker login.
+# The package is public, so pulls need no token. Only for a private fork: set GHCR_TOKEN to a
+# classic PAT with only read:packages and it is stored in the VM's docker login.
 set -euo pipefail
 host=${1:?usage: deploy.sh ubuntu@<public_ip> [tag]}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,7 +22,7 @@ echo "==> waiting for cloud-init on $host"
 ssh "$host" 'cloud-init status --wait >/dev/null; cloud-init status'
 
 if [[ -n ${GHCR_TOKEN:-} ]]; then
-  echo "==> docker login ghcr.io on the VM"
+  echo "==> GHCR_TOKEN set: docker login ghcr.io on the VM (private fork)"
   printf '%s' "$GHCR_TOKEN" | ssh "$host" "docker login ghcr.io -u ${owner_repo%%/*} --password-stdin"
 fi
 
