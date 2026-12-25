@@ -321,3 +321,9 @@ level Coinbase book was the expensive one to encode every group.
 Not done: the rest of the gap to Phase 3 (4.5-7.2M) is the adaptive search that tries each
 candidate encoding on every int chunk and zstd-compresses each. It is what gets the files below
 Parquet's size, so it stays.
+
+## 2026-12-25: The image package is public, so deploys need no token
+`ghcr.io/amrithpusala/tickvault` was made public (anonymous pull of `main` returns both the arm64
+and amd64 manifests). `deploy.sh` no longer needs `GHCR_TOKEN`; it still logs in on the VM when
+the variable is set, for a private fork. The earlier read-only token was revoked, and the stale
+`docker login` on the Azure VM was removed with `docker logout ghcr.io` (nothing else changed there).
