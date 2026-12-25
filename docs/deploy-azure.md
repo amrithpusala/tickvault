@@ -125,9 +125,11 @@ CI publishes a multi-arch image (`linux/arm64` and `linux/amd64`) for every comm
 same command works on OCI and Azure. Docker pulls the right architecture by itself.
 
 ```sh
-# the first time, with a classic PAT that has only read:packages:
-GHCR_TOKEN=ghp_xxx ../scripts/deploy.sh ubuntu@$(terraform output -raw public_ip)
+../scripts/deploy.sh ubuntu@$(terraform output -raw public_ip)
 ```
+
+The package is public, so the VM pulls without a login. A private fork sets `GHCR_TOKEN` (a
+classic PAT with only `read:packages`) and the script runs `docker login` on the VM first.
 
 Then check the disk is mounted:
 
