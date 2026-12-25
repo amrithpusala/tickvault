@@ -268,6 +268,13 @@ public, so they wait for the owner's go-ahead.
    the commit author email stays. Before the switch: gitleaks over all 135 commits found nothing,
    and no tfvars, state, key or `.oci` file is tracked (only `*.tfvars.example`). CI ran green
    on main afterwards. Earlier push runs had failed to start on the private repo's billing limit.
+8. Recording backlog (owner, 2026-12-24), recording until 2027-01-22:
+   1. Rolling local copy and stats: `sync-from-vm.sh`, `tv-stats.py` (see the 2026-12-25 entry).
+   2. ~~Exporter to Counterflow's format~~ No converter needed: Counterflow reads the synced
+      events segments directly.
+   3. Compression gap vs Parquet (22% smaller today); keep a change only if benchmarks prove it.
+   4. README results from the soak, plus a Grafana screenshot.
+   5. Python examples or a notebook.
 
 ## 2026-12-23: book_at tail latency, ROADMAP item 2
 Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
@@ -321,3 +328,18 @@ level Coinbase book was the expensive one to encode every group.
 Not done: the rest of the gap to Phase 3 (4.5-7.2M) is the adaptive search that tries each
 candidate encoding on every int chunk and zstd-compresses each. It is what gets the files below
 Parquet's size, so it stays.
+
+## 2026-12-25: Syncing recordings to the Mac
+`infra/scripts/sync-from-vm.sh` (launchd plist in `infra/launchd/`, not loaded for the owner):
+- **Events, not raw.** Counterflow's loader globs `<data_dir>/events/<exchange>/<symbol>/*/*.seg`
+  and never reads `raw/`. So the sync is the export: same layout, no converter (backlog item 2).
+- **Compressed and left compressed.** Only `.seg.zst`, never decompressed on the Mac (about 2 GB a
+  day against 9 GB). Counterflow is adding `.seg.zst` reading itself; `tv-inspect` still reads only
+  plain `.seg`. The VM compresses a day after it ends, so the current UTC day is not synced.
+- **Rolling 7-day window** (about 14 GB). Older local day directories are deleted, only under
+  `~/tickvault-data/events`.
+- **20 GB free-space floor.** The needed bytes come from the remote `find` sizes, minus what is
+  already local; the run refuses if free space minus that would be under 20 GB.
+- **Egress.** A monthly counter in `~/tickvault-data/.sync-state` stops at 80 GB, under Azure's
+  100 GB free. Read-only on the VM: nothing is written, deleted or restarted there.
+- The VM address is read from `~/.config/tickvault/sync.env` so it stays out of this public repo.

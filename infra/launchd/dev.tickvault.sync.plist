@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Daily sync of compressed events segments from the VM. Not loaded by anything in the repo:
+       cp infra/launchd/dev.tickvault.sync.plist ~/Library/LaunchAgents/   (edit the repo path)
+       launchctl load ~/Library/LaunchAgents/dev.tickvault.sync.plist
+     The VM address comes from ~/.config/tickvault/sync.env (TV_SYNC_HOST=ubuntu@<vm-ip>). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.tickvault.sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/YOU/tickvault/infra/scripts/sync-from-vm.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>11</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardErrorPath</key><string>/tmp/tickvault-sync.err</string>
+  <key>StandardOutPath</key><string>/tmp/tickvault-sync.out</string>
+</dict>
+</plist>

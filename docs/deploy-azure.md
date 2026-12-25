@@ -153,6 +153,23 @@ cd ~/tickvault-deploy && run=$HOME/soak-$(date -u +%Y%m%d); TV_RUN_DIR=$run \
 
 Locally, `make soak DURATION=1800` starts its own recorder.
 
+## Copying recordings to your Mac
+
+`infra/scripts/sync-from-vm.sh` keeps a rolling 7-day copy of the compressed events segments in
+`~/tickvault-data/events/<exchange>/<symbol>/<YYYY-MM-DD>/<HH>.seg.zst` (about 14 GB, then
+roughly 2 GB a day). It is read-only on the VM: one `find` and an rsync pull, no `--delete`.
+
+- Only `.seg.zst` events; no raw, and nothing is decompressed. The VM compresses a day after it
+  ends (00:30 UTC), so today's open `.seg` files are skipped.
+- Local days older than the window are removed, only under `~/tickvault-data/events`.
+- It refuses (exit 3) if free space after the transfer would be under 20 GB, and (exit 4) if the
+  month's downloads would pass 80 GB (Azure's free egress is 100 GB a month). Bytes per run and
+  the month total go to `~/tickvault-data/.sync-state/sync.log`.
+- Put the address in `~/.config/tickvault/sync.env` (`TV_SYNC_HOST=ubuntu@<vm-ip>`), so it stays
+  out of the repo. Try `infra/scripts/sync-from-vm.sh --dry-run` first.
+- `infra/launchd/dev.tickvault.sync.plist` runs it daily at 11:30. Copy it to
+  `~/Library/LaunchAgents/` and `launchctl load` it yourself; nothing loads it for you.
+
 ## 6. Grafana
 
 ```sh
