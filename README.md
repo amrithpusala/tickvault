@@ -62,6 +62,12 @@ All numbers come from the 30-minute recording of 2026-12-21 (6 feeds, 3,185,578 
 
 What still misses is listed under [Phase 3 → 3b](#phase-3--3b).
 
+The recorder's Grafana dashboard on the VM, last 24 hours at 2026-12-26 21:30 UTC (about two days
+into the continuous run): 6 of 6 feeds connected, 0 checksum failures, 0 gaps, 0 dropped, RSS about
+70 MiB. The few spikes in "Integrity events" are clean reconnects.
+
+![Grafana dashboard, 24 h](docs/img/grafana-2026-12-26.png)
+
 ## Design decisions
 
 `docs/decisions.md` records each decision with its reason and the measurements behind it:
