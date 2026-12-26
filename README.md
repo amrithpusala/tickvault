@@ -56,7 +56,8 @@ All numbers come from the 30-minute recording of 2026-12-21 (6 feeds, 3,185,578 
 | Smaller than Parquet+zstd | 5.99 bytes/event (archive layout: 5.49) vs 7.69 (Parquet default) | [format eval](docs/results/format-eval-20261222T231545Z.md), [second run](docs/results/format-eval-20261222T230424Z.md) |
 | `book_at` < 1 ms p99 | 0.23-0.89 ms at full depth on a quiet machine (3 runs of 5000 queries). Coinbase BTC-USD (37.5k levels) is the slowest at 0.87-0.89 ms and passed 1 ms (1.4-1.8 ms) in runs made while the machine was busy | [decisions](docs/decisions.md#2026-12-23-book_at-tail-latency-roadmap-item-2) |
 | Time-range scans | One thread, vs the faster Parquet file in DuckDB: 1-min ranges 4.1-5.9x faster, 10-min 1.7-2.7x, whole file 1.02-1.45x (Kraken ETH, 1.02x, is within noise). Ten threads, whole file: 1.7-2.4x faster | [format eval](docs/results/format-eval-20261224T150325Z.md), [first run](docs/results/format-eval-20261224T150245Z.md) |
-| Recorder under 1 GB RSS | 76 MB (60 s smoke run) | [Phase 1](#phase-1-results-local-2026-12-21) |
+| Recorder under 1 GB RSS | 76 MB (60 s smoke run); 97 MiB peak over 24 h | [Phase 1](#phase-1-results-local-2026-12-21) |
+| 24 h on a 1.9 GiB VM, 6 feeds | 100% feed uptime, 33.1M Kraken CRC32 checks with 0 failures, 0 gaps, 0 resyncs, 0 dropped, peak RSS 97 MiB | [soak](docs/results/soak-2026-12-23.md) |
 | Agents answer from the history | MCP 100/100; baseline without MCP **34/100** (sandbox-leak runs excluded) | [MCP eval](docs/results/mcp-eval-2026-12-23.md) |
 
 What still misses is listed under [Phase 3 → 3b](#phase-3--3b).
