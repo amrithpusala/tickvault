@@ -349,3 +349,24 @@ Parquet's size, so it stays.
 and amd64 manifests). `deploy.sh` no longer needs `GHCR_TOKEN`; it still logs in on the VM when
 the variable is set, for a private fork. The earlier read-only token was revoked, and the stale
 `docker login` on the Azure VM was removed with `docker logout ghcr.io` (nothing else changed there).
+
+## 2026-12-27: Compression gap vs Parquet, ROADMAP item 8.3 (higher zstd level: tried, dropped)
+The gap is Coinbase BTC-USD in the default layout: 7.10 bytes/event against Parquet's 5.80. Eleven
+full keyframes of about 200 KB each are about half of that file; the events alone would be 4.07.
+First candidate: a higher zstd level in the writer (`tv-col convert --level`, default 3), since
+decoding does not depend on the level. Same 30-minute recording, same build:
+
+| level | all feeds, bytes | Coinbase BTC B/event | convert time |
+|---|---:|---:|---:|
+| 3 (default) | 19,089,830 | 7.10 | 2.6 s |
+| 9 | 18,765,115 (-1.7%) | 6.99 | 3.8 s |
+| 19 | 18,196,200 (-4.7%) | 6.72 | 8.5 s |
+
+Decode cost, benchmark median of 5, two interleaved rounds, level 19 over level 3: `decode_all`
+0.99-1.05x (slower on five of six feeds), full-depth `book_at` p50 1.01-1.10x. Coinbase BTC went
+from 612 to 676 us, which would put its p99 (0.87-0.89 ms today) over the 1 ms goal.
+
+**Dropped.** Level 19 is 4.7% smaller but still 16% larger than Parquet on Coinbase BTC, and it
+slows every read path, including the one that has no headroom. Level 3 stays the default.
+Not tried yet: byte-plane layout of the snapshot size column (sizes are about 5 bytes of
+near-random digits per level, which zstd handles badly), and the effect on the archive layout.
