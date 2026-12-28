@@ -3,7 +3,7 @@ export VCPKG_ROOT ?= $(HOME)/vcpkg
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
-.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test sync-test stats-test \
+.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test sync-test stats-test examples-test \
         python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
@@ -56,6 +56,10 @@ sync-test:
 
 stats-test:
 	infra/scripts/test-stats.sh
+
+# TVC=<a .tvc file>; needs the bindings installed in bindings/python/.venv (make python-test).
+examples-test:
+	bindings/python/.venv/bin/python -m pytest -q examples/python
 
 check-data:
 	@test -d "$(DATA)/events" || { echo "no $(DATA)/events: run with DATA=<recorder data dir>"; exit 1; }
