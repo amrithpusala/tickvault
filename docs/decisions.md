@@ -358,9 +358,9 @@ decoding does not depend on the level. Same 30-minute recording, same build:
 
 | level | all feeds, bytes | Coinbase BTC B/event | convert time |
 |---|---:|---:|---:|
-| 3 (default) | 19,089,830 | 7.10 | 2.6 s |
-| 9 | 18,765,115 (-1.7%) | 6.99 | 3.8 s |
-| 19 | 18,196,200 (-4.7%) | 6.72 | 8.5 s |
+| 3 (default) | 19,089,830 | 7.10 | 2.7 s |
+| 9 | 18,765,115 (-1.7%) | 6.99 | 3.7 s |
+| 19 | 18,196,200 (-4.7%) | 6.72 | 8.6 s |
 
 Decode cost, benchmark median of 5, two interleaved rounds, level 19 over level 3: `decode_all`
 0.99-1.05x (slower on five of six feeds), full-depth `book_at` p50 1.01-1.10x. Coinbase BTC went
@@ -368,5 +368,16 @@ from 612 to 676 us, which would put its p99 (0.87-0.89 ms today) over the 1 ms g
 
 **Dropped.** Level 19 is 4.7% smaller but still 16% larger than Parquet on Coinbase BTC, and it
 slows every read path, including the one that has no headroom. Level 3 stays the default.
-Not tried yet: byte-plane layout of the snapshot size column (sizes are about 5 bytes of
-near-random digits per level, which zstd handles badly), and the effect on the archive layout.
+Convert times are `time` on the whole recording (the first version of this table had them
+before they were measured; corrected).
+
+**Byte-plane layout (2026-12-28), dropped.** Idea: the keyframe size column is mostly 4-5 bytes
+of near-random digits per level, so store byte 0 of every value, then byte 1, and so on, instead
+of value by value, which can help zstd. Tried in the stream body (control nibbles unchanged, bytes
+transposed into planes, decoder to match; round trip verified by `tv-col convert`), applied to
+every stream-coded int column and the snapshots, as a throwaway patch that is not committed:
+all feeds 20,087,459 bytes against 19,089,830 (+5.2%), Coinbase BTC 7.29 against 7.10 bytes/event.
+Larger, so no decode benchmark was needed. The value-by-value layout stays.
+Not tried: planes for the snapshot size column alone, or a different transform of the sizes
+(the other big lever is the 22% of Coinbase BTC that is keyframes, so the archive layout's
+262,144-row keyframes remain the only setting that beats Parquet there).
