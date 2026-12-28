@@ -262,6 +262,11 @@ tickvault.format_fixed(book["price"][0].as_py())     # "45923.3": prices are int
 - `scan(t0, t1)` selects events by time key (running max of `recv_ts`), the same definition `book_at` uses, so each group's slice is contiguous. `tv-col scan` filters on raw `recv_ts`.
 - Tables stay valid after the file is closed or deleted.
 
+Runnable examples are in [`examples/python`](examples/python): `book_snapshot.py` prints the book at
+a moment with exact fixed-point formatting, and `minute_summary.py` gives per-minute update counts
+and the spread from one `scan` plus pyarrow. `TVC=<file.tvc> make examples-test` checks both against
+`book_at` and `scan`.
+
 ## MCP server (Phase 4)
 
 `apps/tv-mcp` is a stdio MCP server built on the official Python SDK (`mcp` 2.4) and the bindings:
