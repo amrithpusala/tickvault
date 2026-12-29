@@ -269,12 +269,18 @@ public, so they wait for the owner's go-ahead.
    and no tfvars, state, key or `.oci` file is tracked (only `*.tfvars.example`). CI ran green
    on main afterwards. Earlier push runs had failed to start on the private repo's billing limit.
 8. Recording backlog (owner, 2026-12-24), recording until 2027-01-22:
-   1. Rolling local copy and stats: `sync-from-vm.sh`, `tv-stats.py` (see the 2026-12-25 entry).
+   1. ~~Rolling local copy and stats~~ `sync-from-vm.sh` (daily launchd job) and `tv-stats.py`
+      (PRs #14, #17).
    2. ~~Exporter to Counterflow's format~~ No converter needed: Counterflow reads the synced
       events segments directly.
-   3. Compression gap vs Parquet (22% smaller today); keep a change only if benchmarks prove it.
-   4. README results from the soak, plus a Grafana screenshot.
-   5. Python examples or a notebook.
+   3. ~~Compression gap vs Parquet~~ Nothing kept: zstd level 9/19 (4.7% smaller, slower decode)
+      and a byte-plane layout (5.2% larger) both failed their benchmarks. Coinbase BTC stays 22%
+      larger than Parquet in the default layout; the archive layout (262,144-row keyframes) is the
+      one that beats it (PRs #19, #20).
+   4. ~~README results from the soak, plus a Grafana screenshot~~ (PR #18).
+   5. ~~Python examples~~ `examples/python` (PR #21). A notebook was not added.
+   What is left is the recording itself: daily health check to 2027-01-22, then a final sync and
+   `tv-stats.py` run, and the owner decides on teardown.
 
 ## 2026-12-23: book_at tail latency, ROADMAP item 2
 Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
