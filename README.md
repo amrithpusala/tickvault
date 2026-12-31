@@ -62,6 +62,8 @@ All numbers come from the 30-minute recording of 2026-12-21 (6 feeds, 3,185,578 
 
 What still misses is listed under [Phase 3 → 3b](#phase-3--3b).
 
+Eight days on the VM (2026-12-23 to 12-30, [report](docs/results/uptime-report-2026-12-30.md), [per-day CSV](docs/results/uptime-daily-2026-12-23_to_12-30.csv)): about 961 million book updates, 99.995% feed uptime, about 215 million Kraken CRC32 checks with 0 failures, and no sequence gaps, resyncs or dropped items. One 6-second restart, caused by an OS upgrade, is written up in the report.
+
 The recorder's Grafana dashboard on the VM, last 24 hours at 2026-12-26 21:30 UTC (about two days
 into the continuous run): 6 of 6 feeds connected, 0 checksum failures, 0 gaps, 0 dropped, RSS about
 70 MiB. The few spikes in "Integrity events" are clean reconnects.
