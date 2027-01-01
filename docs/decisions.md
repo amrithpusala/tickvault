@@ -281,6 +281,11 @@ public, so they wait for the owner's go-ahead.
    5. ~~Python examples~~ `examples/python` (PR #21). A notebook was not added.
    What is left is the recording itself: daily health check to 2027-01-22, then a final sync and
    `tv-stats.py` run, and the owner decides on teardown.
+9. **After 2027-01-22 only (owner, 2027-01-01):** make the recorder write a snapshot at each
+   hour-file rollover, so every events file can be verified on its own. Today a new hour file
+   starts mid-stream, so `tv-col verify` on one file flags the Kraken CRC and the OKX
+   seqId/prevSeqId chain until the next snapshot. The recorder and the VM stay unchanged until
+   the recording window ends; until then verification chains state across hour files instead.
 
 ## 2026-12-23: book_at tail latency, ROADMAP item 2
 Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
