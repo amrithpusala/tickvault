@@ -47,3 +47,13 @@
   alone. Parquet stores no reconstruction index, so this is the like-for-like column.
 - Latency percentiles on a laptop jitter from run to run (the p99 of 5000 calls is the 50th
   worst). Compare runs from the same machine, and look at p50 alongside p99.
+
+## Multi-day runs on synced data
+
+`make scale-bench` (`infra/scripts/scale-bench.sh`) runs `make eval` and `make bench` on whole days
+of the synced `.seg.zst` files. It decompresses the two newest complete days into a scratch dir
+outside `~/tickvault-data`, and deletes the scratch dir when it exits (also on error or Ctrl-C).
+It estimates the space from the zstd frame headers (plus a fraction for the outputs) and refuses
+if free space minus that estimate is under the 20 GB floor; it checks the floor again while
+staging. `ARGS=--dry-run` prints the estimate only; `ARGS='--days "2026-12-29 2026-12-30"'`
+picks the days. Two days of the six feeds decompress to about 32 GB.

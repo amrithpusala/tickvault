@@ -3,7 +3,7 @@ export VCPKG_ROOT ?= $(HOME)/vcpkg
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 SOURCES := $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
 
-.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test sync-test stats-test examples-test \
+.PHONY: build release test asan ubsan tidy format lint run clean bench eval check-data soak soak-test sync-test stats-test scale-bench examples-test \
         python-test mcp-test mcp-eval fuzz fuzz-run
 
 build:
@@ -56,6 +56,11 @@ sync-test:
 
 stats-test:
 	infra/scripts/test-stats.sh
+
+# Decompress 2 synced days into a scratch dir, run eval and bench on them, delete the scratch dir.
+# Use ARGS=--dry-run to print the space estimate only.
+scale-bench:
+	infra/scripts/scale-bench.sh $(ARGS)
 
 # TVC=<a .tvc file>; needs the bindings installed in bindings/python/.venv (make python-test).
 examples-test:
