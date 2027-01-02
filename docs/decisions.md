@@ -287,7 +287,19 @@ public, so they wait for the owner's go-ahead.
    seqId/prevSeqId chain until the next snapshot. The recorder and the VM stay unchanged until
    the recording window ends; until then verification chains state across hour files instead.
 
-## 2026-12-23: book_at tail latency, ROADMAP item 2
+## 2027-01-02: verify across hour files
+The first multi-day eval (Dec 30, one day of all six feeds) failed at `tv-col verify`: every Kraken
+and OKX hour file had bad CRCs or links. The cause is the file boundary, not the data: the recorder
+rolls to a new hour file without writing a snapshot (ROADMAP item 9 changes that after Jan 22), so
+a replay that starts at the top of a file starts from an empty book. Kraken's CRC is wrong until
+the top 10 levels have filled (about 2 minutes); OKX's link chain has no start until a reconnect.
+`tv-col verify --chain` carries the book and link state across a feed's files in time order. Checks
+in the first 10 minutes of a chain with no snapshot are counted as `crc_warmup` (and the first OKX
+link as `links_warmup`), not as failures. On three consecutive hours of Kraken BTC and OKX BTC: per
+file 7,893 bad CRCs and 77,496 bad links; chained 0 bad, 4,452 warm-up CRCs. `book_at` probes are
+unchanged and still check each file against its own replay. The cost: a real CRC failure in the
+first 10 minutes of a chain is not reported.
+$a
 Re-measured full-depth `book_at` on the 30-minute recording (5000 random timestamps per run):
 - **The earlier 1.34 ms was mostly the machine.** The six runs before this change had a Coinbase
   BTC-USD p99 of 0.91-1.78 ms with the load average near 4 (a browser and other work running);
