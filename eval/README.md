@@ -24,7 +24,7 @@
    Both Parquet files hold every field TickVault stores (exchange and symbol as dictionary
    columns, timestamps, side, price, size, flags, seq), so the comparison is lossless on both
    sides. All compressed formats use the same zstd level (`--level`, default 3).
-3. Runs `tv-col verify` on the TickVault files: Kraken CRC32 after every message (with the
+3. Runs `tv-col verify --chain` on the TickVault files (`--chain` carries the book and the OKX link state from one hour file of a feed to the next, because the recorder rolls files without a snapshot; checks in a chain's first 10 minutes are counted as warm-up unless a snapshot came first): Kraken CRC32 after every message (with the
    instrument precisions from `KRAKEN_PRECISION`), OKX seqId/prevSeqId links, every snapshot,
    and `book_at` at 300 random times per file, at full depth and at top 10 and 100.
 4. Times one query on TickVault and on DuckDB over each Parquet file:

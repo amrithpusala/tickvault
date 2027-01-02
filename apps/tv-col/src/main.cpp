@@ -4,7 +4,7 @@
 //                  [--level L] [--fixed] --out DIR INPUT...
 //       .seg / .seg.zst (files or directories) -> DIR/<exchange>/<symbol>/<date>/<HH>.tvc.
 //       Every file is read back and compared event by event; any difference fails the run.
-//   tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] FILE.tvc...
+//   tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] [--chain] FILE.tvc...
 //       Replays each file: Kraken CRC32 after every message, OKX seqId/prevSeqId links,
 //       the book before every row group (keyframe + diffs), and book_at() at N random times (at
 //       full depth and at depths 10 and 100) against the replay.
@@ -259,11 +259,29 @@ struct VerifyCounts {
   std::uint64_t crc_skipped = 0;
   std::uint64_t links_ok = 0;
   std::uint64_t links_bad = 0;
+  std::uint64_t crc_warmup = 0;    // --chain: mismatches before the first match in the chain
+  std::uint64_t links_warmup = 0;  // --chain: the message that starts a chain without a snapshot
   std::uint64_t snapshots_ok = 0;
   std::uint64_t snapshots_bad = 0;
   std::uint64_t probes_ok = 0;
   std::uint64_t probes_bad = 0;
   [[nodiscard]] bool failed() const { return crc_bad + links_bad + snapshots_bad + probes_bad > 0; }
+};
+
+// --chain: the book and sequence state carried from one hour file of a feed to the next. The
+// recorder rolls files without a snapshot, so a file's first minutes cannot be checked alone.
+constexpr std::int64_t kWarmupNs = 10LL * 60 * 1'000'000'000;
+
+struct ChainState {
+  tv::fmt::FlatBook book;
+  tv::LinkedSeq linked;
+  // The replayed book is the exchange's: a snapshot rebuilt it, or kWarmupNs of updates have
+  // filled it. A book that starts empty mid-stream matches by chance now and then, but levels
+  // outside its top 10 are unknown until they've moved, and on the Dec 30 data the mismatches
+  // stopped within about 2 minutes.
+  bool crc_proven = false;
+  std::optional<std::int64_t> first_ts;
+  bool linked_started = false;
 };
 
 // book_at(t) at full depth and at the depths the bench reports, against the replayed book.
@@ -284,7 +302,7 @@ void check_probe(tv::fmt::Reconstructor& rec, std::int64_t t, const tv::fmt::Fla
 
 std::string verify_file(const fs::path& p,
                         const std::map<std::string, Precision, std::less<>>& precisions,
-                        std::size_t probes, VerifyCounts& c) {
+                        std::size_t probes, VerifyCounts& c, ChainState* chain) {
   auto r = tv::fmt::Reader::open(p);
   if (!r) {
     return r.error().message();
@@ -339,19 +357,46 @@ std::string verify_file(const fs::path& p,
     }
     if ((ev.flags & tv::flags::kBatchStart) != 0) {
       if (const auto* l = std::get_if<tv::SeqLinked>(&ev.seq)) {
-        const bool snapshot = (ev.flags & tv::flags::kSnapshot) != 0;
-        (linked.check(snapshot, l->prev, l->cur) ? c.links_ok : c.links_bad) += 1;
+        bool snapshot = (ev.flags & tv::flags::kSnapshot) != 0;
+        tv::LinkedSeq& seq = chain != nullptr ? chain->linked : linked;
+        if (chain != nullptr && !chain->linked_started) {
+          // The chain's first message has no predecessor in the data: accept it as the start.
+          chain->linked_started = true;
+          if (!snapshot) {
+            snapshot = true;
+            ++c.links_warmup;
+          }
+        }
+        (seq.check(snapshot, l->prev, l->cur) ? c.links_ok : c.links_bad) += 1;
       }
     }
     book.apply_event(ev.side, ev.price.raw, ev.size.raw, ev.flags);
+    if (chain != nullptr) {
+      chain->book.apply_event(ev.side, ev.price.raw, ev.size.raw, ev.flags);
+    }
+    if (chain != nullptr) {
+      if (!chain->first_ts) {
+        chain->first_ts = ev.recv_ts_ns;
+      }
+      if ((ev.flags & tv::flags::kSnapshot) != 0 || ev.recv_ts_ns - *chain->first_ts >= kWarmupNs) {
+        chain->crc_proven = true;
+      }
+    }
+    const tv::fmt::FlatBook& checked = chain != nullptr ? chain->book : book;
     if ((ev.flags & tv::flags::kBatchEnd) != 0) {
       if (const auto* crc = std::get_if<tv::SeqChecksum>(&ev.seq)) {
         if (!prec) {
           ++c.crc_skipped;
         } else {
-          const auto computed = tv::kraken_checksum(top_levels(book, tv::kKrakenChecksumLevels),
+          const auto computed = tv::kraken_checksum(top_levels(checked, tv::kKrakenChecksumLevels),
                                                     prec->price, prec->qty);
-          (computed && *computed == crc->crc ? c.crc_ok : c.crc_bad) += 1;
+          if (computed && *computed == crc->crc) {
+            ++c.crc_ok;
+          } else if (chain != nullptr && !chain->crc_proven) {
+            ++c.crc_warmup;  // the book is still filling from the middle of the stream
+          } else {
+            ++c.crc_bad;
+          }
         }
       }
     }
@@ -364,7 +409,8 @@ std::string verify_file(const fs::path& p,
 
 int cmd_verify(const Args& a) {
   if (a.pos.empty()) {
-    err("usage: tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] FILE.tvc...\n");
+    err("usage: tv-col verify [--kraken-precision SYMBOL=P:Q]... [--probes N] [--chain] "
+        "FILE.tvc...\n");
     return 2;
   }
   const auto precisions = parse_precisions(a);
@@ -373,12 +419,19 @@ int cmd_verify(const Args& a) {
   const std::vector<fs::path> inputs(a.pos.begin(), a.pos.end());
   int status = 0;
   VerifyCounts total;
-  for (const auto& p : tv::col::expand_inputs(inputs)) {
+  const bool chain_mode = a.has("--chain");
+  auto files = tv::col::expand_inputs(inputs);
+  if (chain_mode) {
+    std::ranges::sort(files);  // exchange/symbol/day/HH.tvc sorts into time order per feed
+  }
+  std::map<fs::path, ChainState> chains;  // per feed: the directory two levels above the file
+  for (const auto& p : files) {
     if (tv::col::input_kind(p) != tv::col::InputKind::kColumnar) {
       continue;
     }
     VerifyCounts c;
-    const std::string error = verify_file(p, precisions, probes, c);
+    ChainState* chain = chain_mode ? &chains[p.parent_path().parent_path()] : nullptr;
+    const std::string error = verify_file(p, precisions, probes, c, chain);
     const bool ok = error.empty() && !c.failed();
     if (!ok) {
       status = 1;
@@ -389,7 +442,13 @@ int cmd_verify(const Args& a) {
         " links_ok=" + std::to_string(c.links_ok) + " links_bad=" + std::to_string(c.links_bad) +
         " snapshots_ok=" + std::to_string(c.snapshots_ok) + " snapshots_bad=" +
         std::to_string(c.snapshots_bad) + " book_at_ok=" + std::to_string(c.probes_ok) +
-        " book_at_bad=" + std::to_string(c.probes_bad) + "\n");
+        " book_at_bad=" + std::to_string(c.probes_bad) +
+        (chain_mode ? " crc_warmup=" + std::to_string(c.crc_warmup) +
+                          " links_warmup=" + std::to_string(c.links_warmup)
+                    : "") +
+        "\n");
+    total.crc_warmup += c.crc_warmup;
+    total.links_warmup += c.links_warmup;
     total.events += c.events;
     total.crc_ok += c.crc_ok;
     total.crc_bad += c.crc_bad;
@@ -403,7 +462,11 @@ int cmd_verify(const Args& a) {
       " crc_bad=" + std::to_string(total.crc_bad) + " crc_skipped=" +
       std::to_string(total.crc_skipped) + " links_ok=" + std::to_string(total.links_ok) +
       " links_bad=" + std::to_string(total.links_bad) + " book_at_ok=" +
-      std::to_string(total.probes_ok) + " book_at_bad=" + std::to_string(total.probes_bad) + "\n");
+      std::to_string(total.probes_ok) + " book_at_bad=" + std::to_string(total.probes_bad) +
+      (chain_mode ? " crc_warmup=" + std::to_string(total.crc_warmup) +
+                        " links_warmup=" + std::to_string(total.links_warmup)
+                  : "") +
+      "\n");
   return status;
 }
 

@@ -205,7 +205,8 @@ def main() -> None:
 
     # Integrity of the columnar files: Kraken CRC32 per message, OKX links, snapshots, book_at.
     print("verify ...", file=sys.stderr)
-    vcmd = [tv, "verify", "--probes", "300"]
+    # --chain: hour files start mid-stream (no snapshot at rollover), so carry state across them.
+    vcmd = [tv, "verify", "--chain", "--probes", "300"]
     for p in args.kraken_precision:
         vcmd += ["--kraken-precision", p]
     verify = subprocess.run([*vcmd, str(out / "tvc")], capture_output=True, text=True)
